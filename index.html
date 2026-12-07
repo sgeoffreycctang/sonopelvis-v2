@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SonoPelvis v2 — hip sonoanatomy simulator</title>
-  <script type="module" crossorigin src="./assets/index-ZSiUMsJI.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-JoUnm7i7.css">
+  <script type="module" crossorigin src="./assets/index-C48GgTPC.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D-857Nls.css">
 </head>
 <body>
   <canvas id="gl"></canvas>
@@ -19,8 +19,8 @@
     <section id="view3d" class="panel">
       <div class="panel-tools">
         <div id="viewMode" class="seg" title="Switch 3D pointer interaction [P]"></div>
-        <label><input type="checkbox" id="cut" checked /> Cut along scan plane</label>
-        <label><input type="checkbox" id="showPlane" checked /> Image in 3D</label>
+        <label class="tool-pill" title="Slice away half the 3D anatomy along the ultrasound scan plane"><input type="checkbox" id="cut" /> ✂ Cross-Section Cut</label>
+        <label class="tool-pill on" title="Show live ultrasound slice embedded inside the 3D model"><input type="checkbox" id="showPlane" checked /> 🖼 Image in 3D</label>
         <button id="resetCam" title="Reset camera">⟲ View</button>
       </div>
       <div id="probeHint" class="probe-hint">Drag probe on body · Right-drag or wheel on probe to rotate · [P] Move Probe mode</div>
