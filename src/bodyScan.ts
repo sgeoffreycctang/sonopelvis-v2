@@ -218,14 +218,24 @@ export class BodyHipMapper {
   private lapCal: { asis: PointXY; pubis: PointXY; w: number; h: number } | null = null;
   private tareOffsetM = new THREE.Vector3();
   private overridePose: { lm: PoseLandmark2D[]; worldLm?: PoseLandmark2D[] } | null = null;
+  private flipLR = false;
 
   private learnedHandOffset: PointXY | null = null;
   private fScale = new OneEuroFilter(1.5, 0.02);
   private fCosPhi = new OneEuroFilter(1.8, 0.03);
   private fSinPhi = new OneEuroFilter(1.8, 0.03);
-  private fProbeX = new OneEuroFilter(2.4, 0.06);
-  private fProbeY = new OneEuroFilter(2.4, 0.06);
+  private fProbeX = new OneEuroFilter(1.4, 0.04);
+  private fProbeY = new OneEuroFilter(1.4, 0.04);
   private ray = new THREE.Raycaster();
+
+  setFlipLR(v: boolean): void {
+    this.flipLR = v;
+    this.resetFilters();
+  }
+
+  getFlipLR(): boolean {
+    return this.flipLR;
+  }
 
   setLapCalibration(asisPx: PointXY, pubisPx: PointXY, width: number, height: number): void {
     this.lapCal = { asis: { ...asisPx }, pubis: { ...pubisPx }, w: width, h: height };
@@ -293,12 +303,13 @@ export class BodyHipMapper {
 
       pxPerMeter = distPx / MODEL_AP_DIST_M;
       const e1 = { x: dx / distPx, y: dy / distPx };
-      // Rotate ASIS->Pubis vector by -MODEL_AP_ANGLE_RAD to recover horizontal medial vector uMedPx
-      const c = Math.cos(-MODEL_AP_ANGLE_RAD);
-      const s = Math.sin(-MODEL_AP_ANGLE_RAD);
+      // Support both unmirrored raw webcam (dx >= 0) and pre-mirrored webcam (dx < 0) ASIS->Pubis vectors
+      const rotAng = dx >= 0 ? -MODEL_AP_ANGLE_RAD : MODEL_AP_ANGLE_RAD;
+      const c = Math.cos(rotAng);
+      const s = Math.sin(rotAng);
       uMedPx = norm2(e1.x * c - e1.y * s, e1.x * s + e1.y * c);
-      // Cranial (Up in image) is -90 deg CCW from rightward uMedPx
-      uCranPx = norm2(uMedPx.y, -uMedPx.x);
+      // Cranial (Up in image) stays upward relative to horizontal uMedPx
+      uCranPx = dx >= 0 ? norm2(uMedPx.y, -uMedPx.x) : norm2(-uMedPx.y, uMedPx.x);
 
       const dMedM = MODEL_RH_CENTER.x - MODEL_ASIS_2D.x;  // +0.0458 m
       const dCranM = MODEL_RH_CENTER.y - MODEL_ASIS_2D.y; // -0.0631 m
@@ -313,16 +324,41 @@ export class BodyHipMapper {
       phiRad = 0;
     } else {
       if (!lm || lm.length < 27) return null;
-      const rh = lm[POSE_IDX.R_HIP];
-      const lh = lm[POSE_IDX.L_HIP];
+      let rh = lm[POSE_IDX.R_HIP];
+      let lh = lm[POSE_IDX.L_HIP];
       if (!rh || !lh || (rh.visibility ?? 1) < 0.2 || (lh.visibility ?? 1) < 0.2) return null;
+
+      const ls = lm[POSE_IDX.L_SHOULDER];
+      const rs = lm[POSE_IDX.R_SHOULDER];
+      const nose = lm[POSE_IDX.NOSE];
+      const shouldersWellInFrame =
+        !!ls && !!rs &&
+        (ls.visibility ?? 0) > 0.55 && (rs.visibility ?? 0) > 0.55 &&
+        ls.y > 0.12 && rs.y > 0.12 && ls.y < 0.75 && rs.y < 0.75;
+      const wNoseZ = worldLm?.[POSE_IDX.NOSE]?.z ?? nose?.z ?? -0.2;
+      const wShMidZ = ((worldLm?.[POSE_IDX.L_SHOULDER]?.z ?? ls?.z ?? 0) + (worldLm?.[POSE_IDX.R_SHOULDER]?.z ?? rs?.z ?? 0)) * 0.5;
+      const isGenuinePosterior =
+        shouldersWellInFrame &&
+        !!nose && (nose.visibility ?? 0) > 0.55 && nose.y > 0.03 &&
+        wNoseZ > wShMidZ + 0.08;
+
+      // Enforce anatomical Front-Facing Hip Parity unless user genuinely turned around with head+shoulders visible:
+      // On unmirrored raw webcam (!flipLR), the user's Right Hip has smaller raw x (right side of mirrored display).
+      if (!isGenuinePosterior) {
+        const wantRhSmallerX = !this.flipLR;
+        if ((wantRhSmallerX && rh.x > lh.x) || (!wantRhSmallerX && rh.x < lh.x)) {
+          const tmp = rh; rh = lh; lh = tmp;
+        }
+      } else if (this.flipLR) {
+        const tmp = rh; rh = lh; lh = tmp;
+      }
 
       hipCenterPx = { x: rh.x * width, y: rh.y * height };
       leftHipPx = { x: lh.x * width, y: lh.y * height };
 
-      const ls = lm[POSE_IDX.L_SHOULDER];
-      const rs = lm[POSE_IDX.R_SHOULDER];
-      const rk = lm[POSE_IDX.R_KNEE];
+      const rkCand = lm[POSE_IDX.R_KNEE];
+      const lkCand = lm[POSE_IDX.L_KNEE];
+      const rk = (rkCand && lkCand && Math.abs(lkCand.x - rh.x) < Math.abs(rkCand.x - rh.x)) ? lkCand : rkCand;
 
       let rawCran: PointXY = { x: 0, y: -1 };
       let torsoPx = 0;
@@ -366,10 +402,11 @@ export class BodyHipMapper {
         uMedPx = { x: -uCranPx.y, y: uCranPx.x };
       }
 
-      const dxNorm = clamp((leftHipPx.x - hipCenterPx.x) / (MODEL_INTER_HIP_M * pxPerMeter), -1, 1);
+      const parity = this.flipLR ? -1 : 1;
+      const dxNorm = clamp((parity * (leftHipPx.x - hipCenterPx.x)) / (MODEL_INTER_HIP_M * pxPerMeter), -1, 1);
       const wRhZ = worldLm?.[POSE_IDX.R_HIP]?.z ?? rh.z ?? 0;
       const wLhZ = worldLm?.[POSE_IDX.L_HIP]?.z ?? lh.z ?? 0;
-      const rightCloser = wRhZ <= wLhZ + 0.04;
+      const rightCloser = isGenuinePosterior ? (wRhZ <= wLhZ + 0.04) : (dxNorm < 0.85 ? (wRhZ <= wLhZ + 0.04) : true);
       const rawSin = (rightCloser ? -1 : 1) * Math.sqrt(Math.max(0, 1 - dxNorm * dxNorm));
       const fCos = this.fCosPhi.filter(dxNorm, nowSec);
       const fSin = this.fSinPhi.filter(rawSin, nowSec);
@@ -644,6 +681,7 @@ export function drawBodyAROverlay(
       }
     };
     drawDot(rh, '#49b6ff', 'R.Hip');
+    drawDot(lh, 'rgba(155, 170, 185, 0.78)', 'L.Hip');
     drawDot(asis, '#ff8a3d', est.aspect === 'POSTERIOR' ? 'GT' : 'ASIS');
     drawDot(pubis, '#ffd84a', est.aspect === 'POSTERIOR' ? 'IT' : 'Pubis');
 

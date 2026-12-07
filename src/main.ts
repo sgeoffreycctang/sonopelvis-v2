@@ -159,13 +159,9 @@ injMesh.renderOrder = 6;
 scene.add(injMesh);
 
 let dirty3D = true, dirtySim = true, dirtyUS = true;
-let showLabels = true, cutOn = true, camAuto = true;
+let showLabels = true, cutOn = false, camAuto = true;
 let probeMode: 'orbit' | 'probe' = 'orbit';
 let draggingProbe = false, hoveringProbe = false, userMovedProbe = false;
-let labelTimer: number | null = null;
-let phoneMoving = false;
-let phoneLabelTimer: number | null = null;
-let lastPhoneLabelAt = 0;
 let sweepPlaying = false, sweepT = 1, lastTick = performance.now();
 let phoneTracker: HostPhoneTracker | null = null;
 let frozen = false;
@@ -174,6 +170,7 @@ const needleState = { on: false, adv: 95, injMl: 0 };
 let infoBuf = new Float32Array(LABEL_W * LABEL_H * 4);
 type Lab = { text: string; ax: number; ay: number; color: string; pri: number };
 let labels: Lab[] = [];
+const prevLabelState = new Map<string, { ax: number; ay: number; dirIdx: number; dist: number }>();
 
 /* ------------------------------------------------------------------ boot */
 async function boot() {
@@ -222,18 +219,6 @@ async function boot() {
         syncSliders();
       },
       onPoseChanged: () => {
-        phoneMoving = true;
-        if (phoneLabelTimer !== null) window.clearTimeout(phoneLabelTimer);
-        phoneLabelTimer = window.setTimeout(() => {
-          phoneLabelTimer = null;
-          phoneMoving = false;
-          if (!draggingProbe && frame && !dirtySim) {
-            computeLabels();
-            lastPhoneLabelAt = performance.now();
-            window.__SP_STATE = { frame: { o: frame.origin.toArray(), l: frame.lat.toArray(), d: frame.depth.toArray(), e: frame.elev.toArray() }, labels };
-            dirtyUS = true;
-          }
-        }, 160);
         dirtySim = true;
         dirty3D = true;
         dirtyUS = true;
@@ -335,8 +320,9 @@ let dissect = Number(new URLSearchParams(location.search).get('dissect') ?? 0);
 
 function applySkinDisplay() {
   if (!skin) return;
+  const anyOn = LAYERS.some((l) => l.on);
   const skinLayerOn = LAYERS.find((l) => l.name === 'Skin')?.on ?? false;
-  const ghost = !skinLayerOn && (probeMode === 'probe' || draggingProbe || (phoneTracker?.isTracking() ?? false));
+  const ghost = anyOn && !skinLayerOn && (probeMode === 'probe' || draggingProbe || (phoneTracker?.isTracking() ?? false));
   skin.visible = skinLayerOn || ghost;
   (skin.material as THREE.MeshPhysicalMaterial).opacity = ghost ? 0.13 : 0.22;
 }
@@ -486,16 +472,75 @@ function buildUI() {
   const ds = document.createElement('div'); ds.className = 'seg dissect'; ds.title = 'Layered dissection (3D view only)';
   lay.appendChild(ds);
   seg(ds, DISSECT_LEVELS, String(dissect), (v) => { dissect = Number(v); applyLayers(); });
+
+  const allSeg = document.createElement('div'); allSeg.className = 'seg'; allSeg.title = 'Select or remove all 3D anatomy layers';
+  const btnAll = document.createElement('button'); btnAll.id = 'layersAllBtn'; btnAll.textContent = '☑ Select All';
+  const btnNone = document.createElement('button'); btnNone.id = 'layersNoneBtn'; btnNone.textContent = '✕ Clear All';
+  allSeg.append(btnAll, btnNone);
+  lay.appendChild(allSeg);
+
+  const layerChecks: HTMLInputElement[] = [];
+  const syncLayerAllBtns = () => {
+    const allOn = LAYERS.every((x) => x.on) && dissect === 0;
+    const allOff = LAYERS.every((x) => !x.on);
+    btnAll.classList.toggle('on', allOn);
+    btnNone.classList.toggle('on', allOff);
+  };
+  const setAllLayers = (on: boolean) => {
+    if (on) {
+      dissect = 0;
+      ds.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.v === '0'));
+    }
+    LAYERS.forEach((x, idx) => {
+      x.on = on;
+      if (layerChecks[idx]) layerChecks[idx].checked = on;
+    });
+    syncLayerAllBtns();
+    applyLayers();
+  };
+  btnAll.onclick = () => {
+    const alreadyAll = LAYERS.every((x) => x.on) && dissect === 0;
+    setAllLayers(!alreadyAll);
+  };
+  btnNone.onclick = () => {
+    const alreadyNone = LAYERS.every((x) => !x.on);
+    setAllLayers(alreadyNone);
+  };
+
   for (const l of LAYERS) {
     const lb = document.createElement('label');
     lb.innerHTML = `<input type="checkbox" ${l.on ? 'checked' : ''}><i style="background:${l.color}"></i>${l.name}`;
-    lb.querySelector('input')!.onchange = (e) => { l.on = (e.target as HTMLInputElement).checked; applyLayers(); };
+    const inp = lb.querySelector('input')!;
+    inp.onchange = (e) => {
+      l.on = (e.target as HTMLInputElement).checked;
+      syncLayerAllBtns();
+      applyLayers();
+    };
+    layerChecks.push(inp);
     lay.appendChild(lb);
   }
+  syncLayerAllBtns();
   applyLayers();
-  ($('cut') as HTMLInputElement).onchange = (e) => { cutOn = (e.target as HTMLInputElement).checked; dirty3D = true; };
-  ($('showPlane') as HTMLInputElement).onchange = (e) => { planeMesh.visible = (e.target as HTMLInputElement).checked; dirty3D = true; };
-  ($('labels') as HTMLInputElement).onchange = (e) => { showLabels = (e.target as HTMLInputElement).checked; dirtyUS = true; };
+  const cutEl = $('cut') as HTMLInputElement;
+  cutEl.checked = cutOn;
+  cutEl.closest('.tool-pill')?.classList.toggle('on', cutOn);
+  cutEl.onchange = () => {
+    cutOn = cutEl.checked;
+    cutEl.closest('.tool-pill')?.classList.toggle('on', cutOn);
+    dirty3D = true;
+  };
+  const showPlaneEl = $('showPlane') as HTMLInputElement;
+  showPlaneEl.closest('.tool-pill')?.classList.toggle('on', showPlaneEl.checked);
+  showPlaneEl.onchange = () => {
+    planeMesh.visible = showPlaneEl.checked;
+    showPlaneEl.closest('.tool-pill')?.classList.toggle('on', planeMesh.visible);
+    dirty3D = true;
+  };
+  ($('labels') as HTMLInputElement).onchange = (e) => {
+    showLabels = (e.target as HTMLInputElement).checked;
+    if (showLabels && frame) computeLabels();
+    dirtyUS = true;
+  };
   $('resetCam').onclick = () => setCamera(preset);
   const dlBtn = $('dlHtml');
   if (window.__SP_GLB_GZ_B64 || window.__SP_GLB_B64) {
@@ -586,14 +631,6 @@ function initProbeDrag() {
     return hits.length ? hits[0] : null;
   };
 
-  const scheduleLabels = () => {
-    if (labelTimer !== null) window.clearTimeout(labelTimer);
-    labelTimer = window.setTimeout(() => {
-      labelTimer = null;
-      if (!draggingProbe && frame) { computeLabels(); dirtyUS = true; }
-    }, 140);
-  };
-
   view3d.addEventListener('pointerdown', (e) => {
     if ((e.target as HTMLElement).closest('.panel-tools, .layers, .probe-hint')) return;
     setRay(e.clientX, e.clientY);
@@ -647,7 +684,6 @@ function initProbeDrag() {
         pose.press = THREE.MathUtils.clamp(Math.round(startPose.press + (e.clientY - startXY[1]) * 0.15), 0, 25);
         pose.apply(); syncSliders(); dirtySim = true;
       }
-      scheduleLabels();
       return;
     }
     if ((e.target as HTMLElement).closest('.panel-tools, .layers')) {
@@ -842,6 +878,7 @@ function setProbe() {
 function applyPreset(p: Preset) {
   preset = p;
   userMovedProbe = false;
+  prevLabelState.clear();
   sweepPlaying = false; sweepT = 1; updateSweepBtn();
   document.querySelectorAll('#presets .chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.id === p.id));
   const b = p.pose(landmarks);
@@ -918,13 +955,8 @@ function runSim() {
   for (let i = N; i >= 0; i--) { const [u, v] = planeFromBeam(sim.probe, i / N, sim.probe.depth); pts.push(toW(u, v)); }
   outline.geometry.dispose();
   outline.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-  const nowLabelMs = performance.now();
-  if (draggingProbe) {
-    labels = [];
-  } else if (!phoneMoving || nowLabelMs - lastPhoneLabelAt >= 180) {
-    computeLabels();
-    lastPhoneLabelAt = nowLabelMs;
-  }
+  if (showLabels) computeLabels();
+  else labels = [];
   dirtySim = false; dirtyUS = true; dirty3D = true;
   window.__SP_STATE = { frame: { o: frame.origin.toArray(), l: frame.lat.toArray(), d: frame.depth.toArray(), e: frame.elev.toArray() }, labels };
 }
@@ -1013,6 +1045,21 @@ function computeLabels() {
         out.push({ text: short, ax: q[0], ay: q[1], color: '#fff2d6', pri: preset.boneLabels.includes(short) ? 14 : 11 });
       }
     }
+  }
+  for (const l of out) {
+    const prev = prevLabelState.get(l.text);
+    if (prev && Math.hypot(l.ax - prev.ax, l.ay - prev.ay) < 0.025) {
+      l.ax = prev.ax * 0.42 + l.ax * 0.58;
+      l.ay = prev.ay * 0.42 + l.ay * 0.58;
+      prev.ax = l.ax;
+      prev.ay = l.ay;
+    } else {
+      prevLabelState.set(l.text, { ax: l.ax, ay: l.ay, dirIdx: prev?.dirIdx ?? -1, dist: prev?.dist ?? 36 });
+    }
+  }
+  if (prevLabelState.size > 48) {
+    const keep = new Set(out.map((l) => l.text));
+    for (const k of prevLabelState.keys()) if (!keep.has(k)) prevLabelState.delete(k);
   }
   labels = out.sort((a, b) => b.pri - a.pri);
 }
@@ -1117,14 +1164,29 @@ function drawLabels(g: CanvasRenderingContext2D, W: number, H: number) {
   labels.forEach((l, i) => {
     const a = anchors[i];
     const tw = g.measureText(l.text).width + 10, th = 18;
+    const makeBox = (di: number, dist: number) => {
+      const [dx, dy] = dirs[di];
+      const cx = a.x + dx * dist, cy = a.y + dy * dist * 0.7;
+      return { x: dx > 0 ? cx : dx < 0 ? cx - tw : cx - tw / 2, y: cy - th / 2, w: tw, h: th };
+    };
+    const st = prevLabelState.get(l.text);
     let placed: { x: number; y: number; w: number; h: number } | null = null;
-    for (const dist of [22, 36, 54, 76, 100]) {
-      for (const [dx, dy] of dirs) {
-        const cx = a.x + dx * dist, cy = a.y + dy * dist * 0.7;
-        const b = { x: dx > 0 ? cx : dx < 0 ? cx - tw : cx - tw / 2, y: cy - th / 2, w: tw, h: th };
-        if (!hit(b)) { placed = b; break; }
+    if (st && st.dirIdx >= 0 && st.dirIdx < dirs.length) {
+      const bPrev = makeBox(st.dirIdx, st.dist);
+      if (!hit(bPrev)) placed = bPrev;
+    }
+    if (!placed) {
+      for (const dist of [22, 36, 54, 76, 100]) {
+        for (let di = 0; di < dirs.length; di++) {
+          const b = makeBox(di, dist);
+          if (!hit(b)) {
+            placed = b;
+            if (st) { st.dirIdx = di; st.dist = dist; }
+            break;
+          }
+        }
+        if (placed) break;
       }
-      if (placed) break;
     }
     if (!placed) return;
     boxes.push(placed);

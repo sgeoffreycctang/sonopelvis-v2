@@ -279,8 +279,12 @@ export class ProbePose {
     if (newBeam.z > 0.25 && horiz.x < 0) horiz.negate();
     this.base.beam.copy(newBeam);
     this.base.lat.copy(horiz);
-    this.base.surfacePoint.copy(point);
-    this.base.anchor.copy(point).addScaledVector(newBeam, 0.04);
+    if (smooth && this.base.hasSurface && this.base.surfacePoint.distanceTo(point) < 0.06) {
+      this.base.surfacePoint.lerp(point, 0.5);
+    } else {
+      this.base.surfacePoint.copy(point);
+    }
+    this.base.anchor.copy(this.base.surfacePoint).addScaledVector(newBeam, 0.04);
     this.base.hasSurface = true;
     this.slide = 0;
     this.shift = 0;

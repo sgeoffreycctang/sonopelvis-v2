@@ -17,8 +17,8 @@
     <section id="view3d" class="panel">
       <div class="panel-tools">
         <div id="viewMode" class="seg" title="Switch 3D pointer interaction [P]"></div>
-        <label><input type="checkbox" id="cut" checked /> Cut along scan plane</label>
-        <label><input type="checkbox" id="showPlane" checked /> Image in 3D</label>
+        <label class="tool-pill" title="Slice away half the 3D anatomy along the ultrasound scan plane"><input type="checkbox" id="cut" /> ✂ Cross-Section Cut</label>
+        <label class="tool-pill on" title="Show live ultrasound slice embedded inside the 3D model"><input type="checkbox" id="showPlane" checked /> 🖼 Image in 3D</label>
         <button id="resetCam" title="Reset camera">⟲ View</button>
       </div>
       <div id="probeHint" class="probe-hint">Drag probe on body · Right-drag or wheel on probe to rotate · [P] Move Probe mode</div>

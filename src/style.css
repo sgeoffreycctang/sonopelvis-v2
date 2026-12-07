@@ -28,12 +28,17 @@ html, body { margin: 0; height: 100%; color: var(--text); overflow: hidden;
 #view3d.probe-mode { cursor: crosshair; }
 #view3d.probe-dragging { cursor: grabbing !important; }
 #viewUS { background: transparent; }
-.panel-tools { position: absolute; top: 8px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-  font-size: 12px; color: var(--mute); z-index: 2; }
+.panel-tools { position: absolute; top: 8px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  font-size: 12px; color: var(--mute); z-index: 2; pointer-events: none; }
+.panel-tools > * { pointer-events: auto; }
+#view3d > .panel-tools { position: relative; top: auto; left: auto; right: auto; padding: 8px 10px 0 10px; }
 .panel-tools label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+.panel-tools label.tool-pill { background: rgba(24, 30, 38, 0.88); border: 1px solid var(--line); border-radius: 14px;
+  padding: 4px 10px; color: var(--text); font-size: 11.5px; transition: border-color 0.15s, background 0.15s; }
+.panel-tools label.tool-pill.on { border-color: var(--acc); background: rgba(255, 138, 61, 0.20); color: #ffd9bf; }
 .panel-tools button { background: #1c232b; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-.probe-hint { position: absolute; top: 38px; left: 10px; font-size: 11px; color: #9fb0c0; background: rgba(14, 18, 22, 0.72);
-  border: 1px solid rgba(42, 50, 60, 0.7); border-radius: 6px; padding: 3px 8px; pointer-events: none; z-index: 2; }
+.probe-hint { position: relative; top: auto; left: auto; display: inline-block; margin: 6px 10px 0; font-size: 11px; color: #9fb0c0;
+  background: rgba(14, 18, 22, 0.72); border: 1px solid rgba(42, 50, 60, 0.7); border-radius: 6px; padding: 3px 8px; pointer-events: none; z-index: 2; }
 .us-tools { justify-content: space-between; }
 #hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

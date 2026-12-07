@@ -379,6 +379,7 @@ export class HostPhoneTracker {
   private btnLapCal!: HTMLButtonElement;
   private btnTare!: HTMLButtonElement;
   private btnMount!: HTMLButtonElement;
+  private btnFlipLr!: HTMLButtonElement;
   private btnCloud!: HTMLButtonElement;
   private chkSyncCam!: HTMLInputElement;
   private sensSlider!: HTMLInputElement;
@@ -492,6 +493,12 @@ export class HostPhoneTracker {
     this.video = this.drawer.querySelector('#ppVideo') as HTMLVideoElement;
     this.preview = this.drawer.querySelector('#ppPreview') as HTMLCanvasElement;
     this.pCtx = this.preview.getContext('2d')!;
+    try {
+      if (localStorage.getItem('sp2_flip_lr') === '1') {
+        this.bodyMapper.setFlipLR(true);
+        this.btnFlipLr.classList.add('on');
+      }
+    } catch {}
     this.bindEvents();
     this.setupLocalChannels();
     this.refreshQR();
@@ -524,6 +531,7 @@ export class HostPhoneTracker {
           </div>
           <div class="pp-opts">
             <button id="ppMountBtn" class="chip">Facing Me (Mirror)</button>
+            <button id="ppFlipLrBtn" class="chip" title="Swap Left/Right hip if your webcam driver pre-mirrors video">⇄ Swap L/R Hip</button>
             <label class="pp-sync"><input id="ppSyncCam" type="checkbox" checked /> Sync 3D View</label>
             <label class="pp-sens">
               <span>Sens</span>
@@ -550,6 +558,7 @@ export class HostPhoneTracker {
     this.btnLapCal = this.drawer.querySelector('#ppLapCalBtn') as HTMLButtonElement;
     this.btnTare = this.drawer.querySelector('#ppTareBtn') as HTMLButtonElement;
     this.btnMount = this.drawer.querySelector('#ppMountBtn') as HTMLButtonElement;
+    this.btnFlipLr = this.drawer.querySelector('#ppFlipLrBtn') as HTMLButtonElement;
     this.btnCloud = this.drawer.querySelector('#ppCloudBtn') as HTMLButtonElement;
     this.chkSyncCam = this.drawer.querySelector('#ppSyncCam') as HTMLInputElement;
     this.sensSlider = this.drawer.querySelector('#ppSens') as HTMLInputElement;
@@ -638,6 +647,13 @@ export class HostPhoneTracker {
       this.btnMount.textContent = this.mount === 'facing' ? 'Facing Me (Mirror)' : 'External Overhead';
       if (this.lastOptPos) this.optOrigin = [...this.lastOptPos];
       this.captureCurrentSurfaceAsTare();
+    };
+    this.btnFlipLr.onclick = () => {
+      const next = !this.bodyMapper.getFlipLR();
+      this.bodyMapper.setFlipLR(next);
+      this.btnFlipLr.classList.toggle('on', next);
+      try { localStorage.setItem('sp2_flip_lr', next ? '1' : '0'); } catch {}
+      this.lastBodyAspect = null;
     };
     this.chkSyncCam.onchange = () => {
       this.syncCamera = this.chkSyncCam.checked;
@@ -1084,7 +1100,7 @@ export class HostPhoneTracker {
     this.fRock.reset(0, performance.now() / 1000);
 
     if (this.scanMode === 'body') {
-      this.cb.pose.setBodySurfacePose(this.tareSurface, this.tareNormal, 0, 0, 0, this.autoPressMm, false);
+      this.cb.pose.setBodySurfacePose(this.tareSurface, this.tareNormal, 0, 0, 0, undefined, false);
     } else {
       this.cb.pose.rotate = 0;
       this.cb.pose.tilt = 0;
@@ -1255,7 +1271,7 @@ export class HostPhoneTracker {
       : Infinity;
     if (angMoved > 0.06) {
       if (this.scanMode === 'body' && this.currentNormal.lengthSq() > 0.5) {
-        this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, r, tl, rk, this.autoPressMm, true);
+        this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, r, tl, rk, undefined, true);
       } else {
         this.cb.pose.rotate = r;
         this.cb.pose.tilt = tl;
@@ -1540,7 +1556,7 @@ export class HostPhoneTracker {
         rock = 0;
       }
 
-      this.cb.pose.setBodySurfacePose(target.point, target.outwardNormal, rot, tilt, rock, target.autoPressMm, true);
+      this.cb.pose.setBodySurfacePose(target.point, target.outwardNormal, rot, tilt, rock, undefined, true);
 
       const distMoved = this.hasEmittedPose ? target.point.distanceTo(this.lastEmitPos) : Infinity;
       const angMoved = this.hasEmittedPose
