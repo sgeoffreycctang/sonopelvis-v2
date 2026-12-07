@@ -38,23 +38,29 @@
     </section>
   </main>
   <aside id="controls">
-    <div class="group">
-      <h4>Transducer</h4>
-      <div id="probeKind" class="seg"></div>
-      <div id="oriBtns" class="seg ori-btns"></div>
+    <div id="sideTabs" class="seg side-tabs">
+      <button id="tabControlsBtn" type="button" class="on" data-tab="controls">🎛 Controls</button>
+      <button id="tabPhoneBtn" type="button" data-tab="phone">📱 Phone &amp; Vision</button>
     </div>
-    <div class="group sliders" id="sliders"></div>
-    <div class="group needle-grp">
-      <div class="grp-head">
-        <h4>Block Needle</h4>
-        <label class="inline-chk"><input type="checkbox" id="needleOn" /> Show</label>
+    <div id="controlsPane">
+      <div class="group">
+        <h4>Transducer</h4>
+        <div id="probeKind" class="seg"></div>
+        <div id="oriBtns" class="seg ori-btns"></div>
       </div>
-      <div class="sl"><span>Advance</span><input id="needleAdv" type="range" min="15" max="100" step="1" value="95" /><output id="needleAdvOut">95%</output></div>
-      <div class="sl"><span>Injectate</span><input id="injMl" type="range" min="0" max="20" step="0.5" value="0" /><output id="injMlOut">0mL</output></div>
+      <div class="group sliders" id="sliders"></div>
+      <div class="group needle-grp">
+        <div class="grp-head">
+          <h4>Block Needle</h4>
+          <label class="inline-chk"><input type="checkbox" id="needleOn" /> Show</label>
+        </div>
+        <div class="sl"><span>Advance</span><input id="needleAdv" type="range" min="15" max="100" step="1" value="95" /><output id="needleAdvOut">95%</output></div>
+        <div class="sl"><span>Injectate</span><input id="injMl" type="range" min="0" max="20" step="0.5" value="0" /><output id="injMlOut">0mL</output></div>
+      </div>
+      <div class="group caption"><h4 id="capTitle">PENG block</h4><p id="caption"></p></div>
     </div>
-    <div class="group caption"><h4 id="capTitle">PENG block</h4><p id="caption"></p></div>
+    <div id="phoneDrawer" class="phone-drawer" hidden></div>
   </aside>
-  <div id="phoneDrawer" class="phone-drawer" hidden></div>
   <div id="loading"><div class="spinner"></div><p id="loadMsg">Loading anatomy…</p></div>
   <script type="module" src="/src/main.ts"></script>
 </body>

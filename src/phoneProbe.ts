@@ -513,7 +513,7 @@ export class HostPhoneTracker {
         </div>
         <div class="pp-head-tools">
           <button id="ppModeBtn" class="chip on" title="Switch between scanning on your own body and flat desk mode">🧍 Body Self-Scan</button>
-          <button id="ppClose" class="pp-x" title="Close drawer">✕</button>
+          <button id="ppClose" class="pp-x" title="Switch to Controls tab">✕</button>
         </div>
       </div>
       <div class="pp-grid">
@@ -941,7 +941,7 @@ export class HostPhoneTracker {
       this.btnCloud.hidden = true;
     } else {
       this.qrContainer.classList.remove('is-setup');
-      this.qrContainer.innerHTML = renderQRCodeSVG(url, 152);
+      this.qrContainer.innerHTML = renderQRCodeSVG(url, 136);
       const label = url.startsWith('SONOPELVIS://')
         ? `ROOM ${this.room} · Scan inside Phone HTML`
         : (url.length > 68 ? url.slice(0, 65) + '…' : url);

@@ -238,14 +238,23 @@ async function boot() {
         dirty3D = true;
       },
     });
+    const setRightTab = (tab: 'controls' | 'phone') => {
+      if (!phoneTracker) return;
+      const isPhone = tab === 'phone';
+      $('controlsPane').hidden = isPhone;
+      phoneTracker.setOpen(isPhone);
+      $('tabControlsBtn').classList.toggle('on', !isPhone);
+      $('tabPhoneBtn').classList.toggle('on', isPhone);
+      phoneBtn.classList.toggle('on', isPhone);
+    };
+    $('tabControlsBtn').onclick = () => setRightTab('controls');
+    $('tabPhoneBtn').onclick = () => setRightTab('phone');
     phoneBtn.onclick = () => {
       if (!phoneTracker) return;
-      const next = !phoneTracker.isOpen();
-      phoneTracker.setOpen(next);
-      phoneBtn.classList.toggle('on', next);
+      setRightTab(phoneTracker.isOpen() ? 'controls' : 'phone');
     };
     $('phoneDrawer').querySelector('#ppClose')?.addEventListener('click', () => {
-      phoneBtn.classList.remove('on');
+      setRightTab('controls');
     });
   }
 
