@@ -1,0 +1,1736 @@
+import * as THREE from 'three';
+import type { PoseLandmarker } from '@mediapipe/tasks-vision';
+import {
+  detectMarkers,
+  drawDualMarkerCardCanvas,
+  estimatePhonePose,
+  OneEuroFilter,
+  renderDualMarkerCardSVG,
+  type DetectedMarker,
+  type OpticalPose,
+} from './aruco';
+import {
+  aspectCameraPose,
+  BodyHipMapper,
+  detectPoseLandmarks,
+  drawBodyAROverlay,
+  ensurePoseLandmarker,
+  renderSyntheticBodyScanFrame,
+  type BodyAspect,
+  type PointXY,
+  type PoseLandmark2D,
+} from './bodyScan';
+import { Peer } from 'peerjs';
+import { renderQRCodeSVG } from './qr';
+import { ProbePose, smoothSkinNormal } from './probe';
+import serveHttpsPy from '../serve_https.py?raw';
+import phoneCompanionHtml from '../public/sonopelvis_phone_probe.html?raw';
+
+const DEFAULT_HOSTED_COMPANION_URL = 'https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_phone_probe.html';
+
+export type GripMode = 'body' | 'standing' | 'flat';
+export type ScanMode = 'body' | 'desk';
+export type CameraMount = 'facing' | 'overhead';
+
+export interface ImuPacket {
+  /** Unit quaternion [qx, qy, qz, qw] composed directly from W3C DeviceOrientation Z-X-Y. */
+  q: [number, number, number, number];
+  grip: GripMode;
+  clutch: boolean;
+  tareSeq: number;
+  freeze: boolean;
+  seq: number;
+  t: number;
+}
+
+export interface TrackerCallbacks {
+  pose: ProbePose;
+  skin: THREE.Object3D;
+  camera: THREE.Camera;
+  onPoseChanged: () => void;
+  onUserMovedProbe: () => void;
+  onFreezeChanged?: (frozen: boolean) => void;
+  onTrackingChanged?: (tracking: boolean) => void;
+  onBodyAspectChanged?: (aspect: BodyAspect, pos: [number, number, number], target: [number, number, number]) => void;
+}
+
+declare global {
+  interface Window {
+    Peer?: any;
+    __SP_CTRL?: {
+      setOrientation: (alpha: number, beta: number, gamma: number) => void;
+      setClutch: (held: boolean) => void;
+      triggerTare: () => void;
+      setGrip: (g: GripMode) => void;
+      setFreeze: (f: boolean) => void;
+      getState: () => {
+        room: string;
+        grip: GripMode;
+        clutch: boolean;
+        tareSeq: number;
+        freeze: boolean;
+        seq: number;
+        q: [number, number, number, number];
+      };
+    };
+  }
+}
+
+export function isControllerMode(): boolean {
+  const qs = new URLSearchParams(location.search);
+  return qs.get('controller') === '1' || location.hash.startsWith('#controller');
+}
+
+function getRoomCode(): string {
+  const qs = new URLSearchParams(location.search);
+  const qRoom = qs.get('room');
+  if (qRoom && /^[A-Za-z0-9_-]{2,24}$/.test(qRoom)) return qRoom;
+  const hMatch = location.hash.match(/room=([A-Za-z0-9_-]{2,24})/);
+  if (hMatch) return hMatch[1];
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return s;
+}
+
+function getQueryParam(name: string): string | null {
+  const qs = new URLSearchParams(location.search);
+  if (qs.has(name)) return qs.get(name);
+  const m = location.hash.match(new RegExp(`${name}=([^&]+)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** Compose W3C DeviceOrientation (alpha, beta, gamma deg) directly into singularity-free unit quaternion q_z(alpha)*q_x(beta)*q_y(gamma). */
+export function w3cEulerToQuaternion(alphaDeg: number, betaDeg: number, gammaDeg: number, out = new THREE.Quaternion()): THREE.Quaternion {
+  const a = THREE.MathUtils.degToRad(alphaDeg || 0);
+  const b = THREE.MathUtils.degToRad(betaDeg || 0);
+  const g = THREE.MathUtils.degToRad(gammaDeg || 0);
+  return out.setFromEuler(new THREE.Euler(b, g, a, 'ZXY')).normalize();
+}
+
+/** Return bundled PeerJS constructor (0 network requests until new Peer(...) is called). */
+async function loadPeerJS(): Promise<any> {
+  return window.Peer || Peer;
+}
+
+/* ================================================================== MOBILE CONTROLLER UI */
+
+export function bootControllerUI(): void {
+  const room = getRoomCode();
+  const hostPeerId = getQueryParam('peer');
+  document.body.className = 'controller-mode';
+  document.title = `SonoPelvis Probe · ${room}`;
+
+  document.body.innerHTML = `
+    <div id="ctrlShell" class="ctrl-shell body-grip">
+      <aside class="ctrl-lateral" aria-label="Lateral probe orientation edge">
+        <span>LATERAL ●</span>
+      </aside>
+      <div class="ctrl-main">
+        <section class="ctrl-markers" aria-label="Optical tracking targets">
+          ${renderDualMarkerCardSVG()}
+        </section>
+        <section class="ctrl-deck">
+          <div class="ctrl-mid-strip">
+            <span class="ctrl-room">ROOM <b>${room}</b></span>
+            <span id="ctrlLinkBadge" class="ctrl-pill">Link: Checking…</span>
+            <span id="ctrlImuReadout" class="ctrl-angles">IMU idle</span>
+          </div>
+          <div class="ctrl-btn-row">
+            <button id="ctrlGyroBtn" class="ctrl-btn acc">🧭 Enable Gyro</button>
+            <button id="ctrlGripBtn" class="ctrl-btn">🩺 Body Probe</button>
+            <button id="ctrlFreezeBtn" class="ctrl-btn">❄ Freeze</button>
+          </div>
+          <div class="ctrl-thumb-row">
+            <button id="ctrlTareBtn" class="ctrl-big tare">
+              <b>🎯 TARE (Zero)</b>
+              <small>Set current pose as neutral</small>
+            </button>
+            <button id="ctrlClutchBtn" class="ctrl-big clutch">
+              <b>✋ HOLD CLUTCH</b>
+              <small>Reposition hand freely</small>
+            </button>
+          </div>
+          <div id="ctrlBodyBanner" class="ctrl-body-banner">⬇ PRESS BOTTOM EDGE INTO RIGHT HIP · SCREEN UP</div>
+        </section>
+      </div>
+    </div>
+  `;
+
+  const shellEl = document.getElementById('ctrlShell') as HTMLElement;
+  const bodyBanner = document.getElementById('ctrlBodyBanner') as HTMLElement;
+  const gyroBtn = document.getElementById('ctrlGyroBtn') as HTMLButtonElement;
+  const gripBtn = document.getElementById('ctrlGripBtn') as HTMLButtonElement;
+  const freezeBtn = document.getElementById('ctrlFreezeBtn') as HTMLButtonElement;
+  const tareBtn = document.getElementById('ctrlTareBtn') as HTMLButtonElement;
+  const clutchBtn = document.getElementById('ctrlClutchBtn') as HTMLButtonElement;
+  const linkBadge = document.getElementById('ctrlLinkBadge') as HTMLElement;
+  const imuReadout = document.getElementById('ctrlImuReadout') as HTMLElement;
+
+  let grip: GripMode = 'body';
+  let clutch = false;
+  let freeze = false;
+  let tareSeq = 0;
+  let seq = 0;
+  let lastPostMs = 0;
+  let serverRelayAvailable = false;
+  let gyroActive = false;
+  let rtcConn: any = null;
+  const quat = new THREE.Quaternion(0, 0, 0, 1); // flat screen-up transverse on right hip
+
+  const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sonopelvis-probe-' + room) : null;
+
+  const updateLinkBadge = () => {
+    const parts: string[] = [];
+    if (serverRelayAvailable) parts.push('LAN HTTPS');
+    if (rtcConn?.open) parts.push('WebRTC');
+    if (!parts.length && bc) parts.push('Local Tab');
+    linkBadge.textContent = 'Link: ' + (parts.join(' + ') || 'Offline');
+    linkBadge.classList.toggle('ok', serverRelayAvailable || !!rtcConn?.open);
+  };
+
+  const isPrivateHost = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*\.local)$/i.test(location.hostname);
+  if (location.protocol.startsWith('http') && isPrivateHost) {
+    fetch('/api/info', { cache: 'no-store' })
+      .then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
+      .then((info) => {
+        if (info?.ok) {
+          serverRelayAvailable = true;
+          updateLinkBadge();
+        }
+      })
+      .catch(() => {});
+  }
+  updateLinkBadge();
+
+  if (hostPeerId) {
+    linkBadge.textContent = 'WebRTC: Connecting…';
+    loadPeerJS()
+      .then((PeerCtor) => {
+        const peer = new PeerCtor();
+        peer.on('open', () => {
+          const conn = peer.connect(hostPeerId, { serialization: 'json', reliable: false });
+          conn.on('open', () => {
+            rtcConn = conn;
+            updateLinkBadge();
+            emitPacket(true);
+          });
+          conn.on('close', () => { rtcConn = null; updateLinkBadge(); });
+        });
+      })
+      .catch(() => { updateLinkBadge(); });
+  }
+
+  let posting = false;
+  const emitPacket = (force = false) => {
+    const now = performance.now();
+    if (!force && now - lastPostMs < 16) return;
+    lastPostMs = now;
+    seq++;
+    const pkt: ImuPacket = {
+      q: [quat.x, quat.y, quat.z, quat.w],
+      grip,
+      clutch,
+      tareSeq,
+      freeze,
+      seq,
+      t: Date.now(),
+    };
+    if (bc) {
+      try { bc.postMessage(pkt); } catch {}
+    }
+    if (rtcConn?.open) {
+      try { rtcConn.send(pkt); } catch {}
+    }
+    if (serverRelayAvailable && (!posting || force)) {
+      posting = true;
+      fetch(`/api/imu?room=${encodeURIComponent(room)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pkt),
+        keepalive: true,
+      })
+        .catch(() => {})
+        .finally(() => { posting = false; });
+    }
+  };
+
+  const applyEulerOrientation = (alpha: number, beta: number, gamma: number) => {
+    w3cEulerToQuaternion(alpha, beta, gamma, quat);
+    gyroActive = true;
+    imuReadout.textContent = `α ${alpha.toFixed(0)}° β ${beta.toFixed(0)}° γ ${gamma.toFixed(0)}°`;
+    emitPacket(false);
+  };
+
+  const onDeviceOrientation = (ev: DeviceOrientationEvent) => {
+    if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
+    applyEulerOrientation(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0);
+  };
+
+  const startGyro = async () => {
+    try {
+      const DOE = DeviceOrientationEvent as any;
+      if (typeof DOE?.requestPermission === 'function') {
+        const res = await DOE.requestPermission();
+        if (res !== 'granted') {
+          imuReadout.textContent = 'Gyro permission denied';
+          return;
+        }
+      }
+      window.addEventListener('deviceorientation', onDeviceOrientation);
+      gyroBtn.textContent = '✅ Gyro Active';
+      gyroBtn.classList.add('active');
+      if ('wakeLock' in navigator) {
+        (navigator as any).wakeLock.request('screen').catch(() => {});
+      }
+      emitPacket(true);
+    } catch (err: any) {
+      imuReadout.textContent = err?.message || 'Gyro unavailable (needs HTTPS)';
+    }
+  };
+
+  gyroBtn.onclick = () => { void startGyro(); };
+  // Auto-attach on browsers that do not require explicit gesture (Android Chrome / Desktop)
+  if (typeof (DeviceOrientationEvent as any)?.requestPermission !== 'function') {
+    window.addEventListener('deviceorientation', onDeviceOrientation);
+  }
+
+  const applyGripUI = (g: GripMode) => {
+    grip = g;
+    gripBtn.textContent = g === 'body' ? '🩺 Body Probe' : g === 'standing' ? '🧍 Desk Stand' : '📱 Desk Flat';
+    shellEl.classList.toggle('body-grip', g === 'body');
+    bodyBanner.hidden = g !== 'body';
+  };
+
+  gripBtn.onclick = () => {
+    const next: GripMode = grip === 'body' ? 'standing' : grip === 'standing' ? 'flat' : 'body';
+    applyGripUI(next);
+    emitPacket(true);
+  };
+
+  freezeBtn.onclick = () => {
+    freeze = !freeze;
+    freezeBtn.classList.toggle('active', freeze);
+    freezeBtn.textContent = freeze ? '❄ Frozen' : '❄ Freeze';
+    emitPacket(true);
+  };
+
+  tareBtn.onclick = () => {
+    tareSeq++;
+    tareBtn.classList.add('flash');
+    setTimeout(() => tareBtn.classList.remove('flash'), 180);
+    emitPacket(true);
+  };
+
+  const setClutchState = (held: boolean) => {
+    if (clutch === held) return;
+    clutch = held;
+    clutchBtn.classList.toggle('held', clutch);
+    emitPacket(true);
+  };
+
+  clutchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); clutchBtn.setPointerCapture?.(e.pointerId); setClutchState(true); });
+  clutchBtn.addEventListener('pointerup', (e) => { e.preventDefault(); setClutchState(false); });
+  clutchBtn.addEventListener('pointercancel', () => setClutchState(false));
+  clutchBtn.addEventListener('lostpointercapture', () => setClutchState(false));
+
+  // Keepalive heartbeat so host shows connection even when phone sits stationary
+  setInterval(() => { if (gyroActive || serverRelayAvailable) emitPacket(true); }, 500);
+
+  window.__SP_CTRL = {
+    setOrientation: (a, b, g) => applyEulerOrientation(a, b, g),
+    setClutch: (held) => setClutchState(held),
+    triggerTare: () => { tareBtn.click(); },
+    setGrip: (g) => {
+      applyGripUI(g);
+      emitPacket(true);
+    },
+    setFreeze: (f) => {
+      freeze = f;
+      freezeBtn.classList.toggle('active', freeze);
+      freezeBtn.textContent = freeze ? '❄ Frozen' : '❄ Freeze';
+      emitPacket(true);
+    },
+    getState: () => ({ room, grip, clutch, tareSeq, freeze, seq, q: [quat.x, quat.y, quat.z, quat.w] }),
+  };
+}
+
+/* ================================================================== HOST TRACKER + FUSION */
+
+function wrapDeg180(deg: number): number {
+  let d = ((deg + 180) % 360 + 360) % 360 - 180;
+  return d === -180 ? 180 : d;
+}
+
+export class HostPhoneTracker {
+  room: string;
+  readonly bodyMapper = new BodyHipMapper();
+  private cb: TrackerCallbacks;
+  private drawer: HTMLElement;
+  private video: HTMLVideoElement;
+  private preview: HTMLCanvasElement;
+  private pCtx: CanvasRenderingContext2D;
+  private captureCanvas: HTMLCanvasElement;
+  private capCtx: CanvasRenderingContext2D;
+
+  private btnMode!: HTMLButtonElement;
+  private btnCam!: HTMLButtonElement;
+  private btnDemo!: HTMLButtonElement;
+  private btnLapCal!: HTMLButtonElement;
+  private btnTare!: HTMLButtonElement;
+  private btnMount!: HTMLButtonElement;
+  private btnCloud!: HTMLButtonElement;
+  private chkSyncCam!: HTMLInputElement;
+  private sensSlider!: HTMLInputElement;
+  private sensValEl!: HTMLElement;
+  private telemetryEl!: HTMLElement;
+  private qrContainer!: HTMLElement;
+  private qrUrlEl!: HTMLElement;
+  private openCtrlLink!: HTMLAnchorElement;
+  private serverHintEl!: HTMLElement;
+
+  private openState = false;
+  private tracking = false;
+  private demoMode = false;
+  private demoCleanup: (() => void) | null = null;
+  private stream: MediaStream | null = null;
+  private rafId = 0;
+
+  private scanMode: ScanMode = 'body';
+  private mount: CameraMount = 'facing';
+  private syncCamera = true;
+  private sensitivity = 1.15;
+  private frozen = false;
+
+  // Body Pose & Lap Calibration state
+  private poseLandmarker: PoseLandmarker | null = null;
+  private poseLoading: Promise<void> | null = null;
+  private poseError: string | null = null;
+  private lapCalStep: 0 | 1 | 2 = 0;
+  private lapClick1: PointXY | null = null;
+  private lastBodyAspect: BodyAspect | null = null;
+  private lastBodyPhiDeg: number | null = null;
+  private lastBodyZone = '';
+  private autoPressMm = 10;
+  private demoBodyPhaseRot = 0;
+  private demoBodyPhaseTilt = 0;
+
+  // Connectivity state
+  private lanBaseUrl: string | null = null;
+  private cloudPeerId: string | null = null;
+  private hostPeer: any = null;
+  private rtcConnected = false;
+  private companionUrl = (() => {
+    try {
+      const saved = localStorage.getItem('sp2_companion_url')?.trim();
+      if (saved) return saved;
+    } catch {}
+    if (
+      typeof location !== 'undefined' &&
+      location.protocol.startsWith('http') &&
+      location.hostname !== 'localhost' &&
+      location.hostname !== '127.0.0.1'
+    ) {
+      return new URL('./sonopelvis_phone_probe.html', location.href).href.split('?')[0].split('#')[0];
+    }
+    return DEFAULT_HOSTED_COMPANION_URL;
+  })();
+  private bc: BroadcastChannel | null = null;
+  private sse: EventSource | null = null;
+
+  // Sensor state
+  private hasImu = false;
+  private imuQuat = new THREE.Quaternion();
+  private qTare = new THREE.Quaternion();
+  private grip: GripMode = 'body';
+  private bodyRotOffset = 0;
+  private bodyTiltOffset = 0;
+  private bodyBeamRefYaw: number | null = null;
+  private imuCountWindow: number[] = [];
+  private lastTareSeq = -1;
+  private lastFreeze = false;
+  private prevClutch = false;
+  private spaceClutch = false;
+  private keyDownFn: ((e: KeyboardEvent) => void) | null = null;
+  private keyUpFn: ((e: KeyboardEvent) => void) | null = null;
+
+  // Fusion / reference state
+  private markersDetected: DetectedMarker[] = [];
+  private optOrigin: [number, number, number] | null = null;
+  private lastOptPos: [number, number, number] | null = null;
+  private optAngles = { rotate: 0, tilt: 0, rock: 0 };
+  private optBaseAngles = { rotate: 0, tilt: 0, rock: 0 };
+  private tareSurface = new THREE.Vector3();
+  private tareNormal = new THREE.Vector3(0, 0, 1);
+  private currentSurface = new THREE.Vector3();
+  private currentNormal = new THREE.Vector3(0, 0, 1);
+  private frozenAngles = { rotate: 0, tilt: 0, rock: 0 };
+  private hasTareSurface = false;
+  private lastEmitPos = new THREE.Vector3();
+  private lastEmitAng = { rotate: 0, tilt: 0, rock: 0 };
+  private hasEmittedPose = false;
+
+  private fx = new OneEuroFilter(1.8, 0.05);
+  private fy = new OneEuroFilter(1.8, 0.05);
+  private fz = new OneEuroFilter(1.8, 0.05);
+  private fRot = new OneEuroFilter(3.0, 0.06);
+  private fTilt = new OneEuroFilter(3.0, 0.06);
+  private fRock = new OneEuroFilter(3.0, 0.06);
+  private ray = new THREE.Raycaster();
+
+  constructor(drawerEl: HTMLElement, cb: TrackerCallbacks) {
+    this.drawer = drawerEl;
+    this.cb = cb;
+    this.room = getRoomCode();
+
+    this.captureCanvas = document.createElement('canvas');
+    this.captureCanvas.width = 480;
+    this.captureCanvas.height = 360;
+    this.capCtx = this.captureCanvas.getContext('2d', { willReadFrequently: true })!;
+
+    this.buildDrawer();
+    this.video = this.drawer.querySelector('#ppVideo') as HTMLVideoElement;
+    this.preview = this.drawer.querySelector('#ppPreview') as HTMLCanvasElement;
+    this.pCtx = this.preview.getContext('2d')!;
+    this.bindEvents();
+    this.setupLocalChannels();
+    this.refreshQR();
+  }
+
+  private buildDrawer(): void {
+    this.drawer.innerHTML = `
+      <div class="pp-head">
+        <div>
+          <b>📱 Smart Probe</b>
+          <span class="pp-room">ROOM ${this.room}</span>
+        </div>
+        <div class="pp-head-tools">
+          <button id="ppModeBtn" class="chip on" title="Switch between scanning on your own body and flat desk mode">🧍 Body Self-Scan</button>
+          <button id="ppClose" class="pp-x" title="Close drawer">✕</button>
+        </div>
+      </div>
+      <div class="pp-grid">
+        <div class="pp-cam-col">
+          <div class="pp-view">
+            <video id="ppVideo" playsinline muted autoplay style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+            <canvas id="ppPreview" width="320" height="240"></canvas>
+            <div id="ppTelemetry" class="pp-tele">Camera stopped · Aim webcam at your Right Hip</div>
+          </div>
+          <div class="pp-actions">
+            <button id="ppCamBtn" class="chip on">📷 Start Body Cam</button>
+            <button id="ppDemoBtn" class="chip">🧪 Demo Body</button>
+            <button id="ppLapCalBtn" class="chip" title="Optional 2-click Right ASIS -> Pubis calibration for close-up seated lap views">📍 Calibrate Lap</button>
+            <button id="ppTareBtn" class="chip">🎯 Tare [T]</button>
+          </div>
+          <div class="pp-opts">
+            <button id="ppMountBtn" class="chip">Facing Me (Mirror)</button>
+            <label class="pp-sync"><input id="ppSyncCam" type="checkbox" checked /> Sync 3D View</label>
+            <label class="pp-sens">
+              <span>Sens</span>
+              <input id="ppSens" type="range" min="0.5" max="2.5" step="0.05" value="1.15" />
+              <em id="ppSensVal">1.15×</em>
+            </label>
+          </div>
+          <p class="pp-keys">Hold phone charging-port against your <b>Right Hip</b> (screen up/out) · <b>Space</b> Clutch · <b>T</b> Tare</p>
+        </div>
+        <div class="pp-qr-col">
+          <div id="ppQrBox" class="pp-qr-box"></div>
+          <div id="ppQrUrl" class="pp-qr-url"></div>
+          <div class="pp-qr-btns">
+            <a id="ppOpenLink" class="chip" target="_blank" rel="noopener">Open Phone Screen ↗</a>
+            <button id="ppCloudBtn" class="chip">🌐 Cloud WebRTC QR</button>
+          </div>
+          <p id="ppServerHint" class="pp-hint"></p>
+        </div>
+      </div>
+    `;
+    this.btnMode = this.drawer.querySelector('#ppModeBtn') as HTMLButtonElement;
+    this.btnCam = this.drawer.querySelector('#ppCamBtn') as HTMLButtonElement;
+    this.btnDemo = this.drawer.querySelector('#ppDemoBtn') as HTMLButtonElement;
+    this.btnLapCal = this.drawer.querySelector('#ppLapCalBtn') as HTMLButtonElement;
+    this.btnTare = this.drawer.querySelector('#ppTareBtn') as HTMLButtonElement;
+    this.btnMount = this.drawer.querySelector('#ppMountBtn') as HTMLButtonElement;
+    this.btnCloud = this.drawer.querySelector('#ppCloudBtn') as HTMLButtonElement;
+    this.chkSyncCam = this.drawer.querySelector('#ppSyncCam') as HTMLInputElement;
+    this.sensSlider = this.drawer.querySelector('#ppSens') as HTMLInputElement;
+    this.sensValEl = this.drawer.querySelector('#ppSensVal') as HTMLElement;
+    this.telemetryEl = this.drawer.querySelector('#ppTelemetry') as HTMLElement;
+    this.qrContainer = this.drawer.querySelector('#ppQrBox') as HTMLElement;
+    this.qrUrlEl = this.drawer.querySelector('#ppQrUrl') as HTMLElement;
+    this.openCtrlLink = this.drawer.querySelector('#ppOpenLink') as HTMLAnchorElement;
+    this.serverHintEl = this.drawer.querySelector('#ppServerHint') as HTMLElement;
+  }
+
+  private previewClickToRaw(offsetX: number, offsetY: number): PointXY {
+    const rect = this.preview.getBoundingClientRect();
+    const w = rect.width || this.preview.width;
+    const h = rect.height || this.preview.height;
+    const nx = Math.max(0, Math.min(1, offsetX / w));
+    const ny = Math.max(0, Math.min(1, offsetY / h));
+    const rawX = (this.scanMode === 'body' && this.mount === 'facing') ? (1 - nx) * 480 : nx * 480;
+    return { x: rawX, y: ny * 360 };
+  }
+
+  private updateModeUI(): void {
+    const isBody = this.scanMode === 'body';
+    this.btnMode.textContent = isBody ? '🧍 Body Self-Scan' : '🖥 Desk Marker';
+    this.btnMode.classList.toggle('on', isBody);
+    if (!this.tracking) {
+      this.btnCam.textContent = isBody ? '📷 Start Body Cam' : '📷 Start Webcam';
+      this.btnDemo.textContent = isBody ? '🧪 Demo Body' : '🧪 Demo Phone';
+    }
+    this.btnLapCal.hidden = !isBody;
+  }
+
+  private bindEvents(): void {
+    this.drawer.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.drawer.addEventListener('wheel', (e) => e.stopPropagation());
+
+    (this.drawer.querySelector('#ppClose') as HTMLButtonElement).onclick = () => this.setOpen(false);
+    this.btnMode.onclick = () => {
+      this.setScanMode(this.scanMode === 'body' ? 'desk' : 'body');
+    };
+    this.btnCam.onclick = () => {
+      if (this.tracking && !this.demoMode) this.stopTracking();
+      else void this.startWebcam();
+    };
+    this.btnDemo.onclick = () => {
+      if (this.tracking && this.demoMode) this.stopTracking();
+      else if (this.scanMode === 'body') void this.startDemoBody();
+      else void this.startDemoPhone();
+    };
+    this.btnLapCal.onclick = () => {
+      if (this.bodyMapper.hasLapCalibration() || this.lapCalStep > 0) {
+        this.bodyMapper.clearLapCalibration();
+        this.lapCalStep = 0;
+        this.lapClick1 = null;
+        this.btnLapCal.textContent = '📍 Calibrate Lap';
+        this.btnLapCal.classList.remove('on');
+        this.preview.style.cursor = '';
+      } else {
+        this.lapCalStep = 1;
+        this.lapClick1 = null;
+        this.btnLapCal.textContent = 'Click Right ASIS…';
+        this.btnLapCal.classList.add('on');
+        this.preview.style.cursor = 'crosshair';
+      }
+    };
+    this.preview.addEventListener('click', (e) => {
+      if (this.lapCalStep === 0) return;
+      const pt = this.previewClickToRaw(e.offsetX, e.offsetY);
+      if (this.lapCalStep === 1) {
+        this.lapClick1 = pt;
+        this.lapCalStep = 2;
+        this.btnLapCal.textContent = 'Click Pubic Midline…';
+      } else if (this.lapCalStep === 2 && this.lapClick1) {
+        this.bodyMapper.setLapCalibration(this.lapClick1, pt, 480, 360);
+        this.lapCalStep = 0;
+        this.lapClick1 = null;
+        this.btnLapCal.textContent = '✕ Clear Lap Cal';
+        this.btnLapCal.classList.add('on');
+        this.preview.style.cursor = '';
+      }
+    });
+
+    this.btnTare.onclick = () => this.tare();
+    this.btnMount.onclick = () => {
+      this.mount = this.mount === 'facing' ? 'overhead' : 'facing';
+      this.btnMount.textContent = this.mount === 'facing' ? 'Facing Me (Mirror)' : 'External Overhead';
+      if (this.lastOptPos) this.optOrigin = [...this.lastOptPos];
+      this.captureCurrentSurfaceAsTare();
+    };
+    this.chkSyncCam.onchange = () => {
+      this.syncCamera = this.chkSyncCam.checked;
+    };
+    this.sensSlider.oninput = () => {
+      this.sensitivity = Number(this.sensSlider.value);
+      this.sensValEl.textContent = `${this.sensitivity.toFixed(2)}×`;
+    };
+    this.btnCloud.onclick = () => { void this.enableCloudWebRTC(); };
+
+    this.keyDownFn = (e: KeyboardEvent) => {
+      if (e.target && ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
+      if (e.code === 'Space' && this.tracking) {
+        e.preventDefault();
+        this.setClutchState(true);
+      } else if ((e.key === 't' || e.key === 'T') && (this.tracking || this.hasImu)) {
+        this.tare();
+      }
+    };
+    this.keyUpFn = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && this.spaceClutch) {
+        this.setClutchState(false, true);
+      }
+    };
+    window.addEventListener('keydown', this.keyDownFn);
+    window.addEventListener('keyup', this.keyUpFn);
+  }
+
+  setScanMode(mode: ScanMode): void {
+    const wasTracking = this.tracking;
+    if (wasTracking) this.stopTracking(true);
+    this.scanMode = mode;
+    this.lastBodyAspect = null;
+    this.bodyMapper.resetFilters();
+    this.updateModeUI();
+  }
+
+  private setupLocalChannels(): void {
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.bc = new BroadcastChannel('sonopelvis-probe-' + this.room);
+      this.bc.onmessage = (ev) => {
+        if (ev.data && Array.isArray(ev.data.q)) this.handleImuPacket(ev.data as ImuPacket);
+      };
+    }
+    const isPrivateHost = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*\.local)$/i.test(location.hostname);
+    if (location.protocol.startsWith('http') && isPrivateHost) {
+      fetch('/api/info', { cache: 'no-store' })
+        .then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
+        .then((info) => {
+          if (info?.ok) {
+            const url = Array.isArray(info.lanUrls) && info.lanUrls.length ? info.lanUrls[0] : location.origin;
+            this.lanBaseUrl = String(url).replace(/\/$/, '');
+            this.connectSSE();
+            this.refreshQR();
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  private connectSSE(): void {
+    if (this.sse) { this.sse.close(); this.sse = null; }
+    this.sse = new EventSource(`/api/stream?room=${encodeURIComponent(this.room)}`);
+    this.sse.onmessage = (ev) => {
+      try {
+        const pkt = JSON.parse(ev.data) as ImuPacket;
+        if (pkt && Array.isArray(pkt.q)) this.handleImuPacket(pkt);
+      } catch {}
+    };
+  }
+
+  public async enableCloudWebRTC(): Promise<void> {
+    this.btnCloud.disabled = true;
+    this.btnCloud.textContent = 'Starting Pairing QR…';
+    const startBtn = this.qrContainer.querySelector('#ppStartPairBtn') as HTMLButtonElement | null;
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = 'Connecting WebRTC…'; }
+
+    const tryRegister = async (attempt: number): Promise<void> => {
+      const PeerCtor = await loadPeerJS();
+      if (this.hostPeer) { try { this.hostPeer.destroy(); } catch {} this.hostPeer = null; }
+      const id = 'sp2-host-' + this.room.toLowerCase();
+      const peer = new PeerCtor(id);
+      this.hostPeer = peer;
+      await new Promise<void>((resolve, reject) => {
+        let opened = false;
+        peer.on('open', () => {
+          opened = true;
+          this.cloudPeerId = id;
+          this.btnCloud.textContent = '✅ Pairing QR Active';
+          this.refreshQR();
+          resolve();
+        });
+        peer.on('connection', (conn: any) => {
+          this.rtcConnected = true;
+          conn.on('open', () => {
+            try { conn.send({ type: 'ack', room: this.room }); } catch {}
+            this.refreshQR();
+          });
+          conn.on('data', (pkt: any) => {
+            this.rtcConnected = true;
+            if (pkt && Array.isArray(pkt.q)) this.handleImuPacket(pkt as ImuPacket);
+          });
+          conn.on('close', () => {
+            this.rtcConnected = false;
+            this.refreshQR();
+          });
+        });
+        peer.on('error', (err: any) => {
+          if (!opened) reject(err);
+        });
+      }).catch(async (err: any) => {
+        if (err?.type === 'unavailable-id' && attempt < 2) {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let next = '';
+          for (let i = 0; i < 4; i++) next += chars[Math.floor(Math.random() * chars.length)];
+          this.room = next;
+          const badge = this.drawer.querySelector('.pp-room');
+          if (badge) badge.textContent = `ROOM ${this.room}`;
+          return tryRegister(attempt + 1);
+        }
+        throw err;
+      });
+    };
+
+    try {
+      await tryRegister(0);
+    } catch (e: any) {
+      this.btnCloud.disabled = false;
+      this.btnCloud.textContent = '🔗 Retry Pairing QR';
+      if (startBtn) { startBtn.disabled = false; startBtn.textContent = '🔗 Retry Pairing QR'; }
+      this.serverHintEl.textContent = e?.message || 'WebRTC signaling unavailable (check internet connection).';
+    }
+  }
+
+  private getPairingUrl(): string {
+    const rm = encodeURIComponent(this.room);
+    const pr = this.cloudPeerId ? `&peer=${encodeURIComponent(this.cloudPeerId)}` : '';
+    if (this.lanBaseUrl) {
+      return `${this.lanBaseUrl}/?controller=1&room=${rm}${pr}`;
+    }
+    const hosted = this.companionUrl.trim();
+    if (hosted && /^https?:\/\//i.test(hosted)) {
+      const clean = hosted.split('#')[0];
+      const sep = clean.includes('?') ? '&' : '?';
+      return `${clean}${sep}room=${rm}${pr}`;
+    }
+    if (this.cloudPeerId) {
+      return `SONOPELVIS://PAIR?room=${rm}&peer=${encodeURIComponent(this.cloudPeerId)}`;
+    }
+    const base = `${location.href.split('?')[0].split('#')[0]}`;
+    return location.protocol === 'file:'
+      ? `${base}#controller&room=${rm}`
+      : `${base}?controller=1&room=${rm}`;
+  }
+
+  private buildSingleFileZip(filename: string, content: string): Uint8Array {
+    const enc = new TextEncoder();
+    const fn = enc.encode(filename);
+    const data = enc.encode(content);
+    let crc = 0xffffffff;
+    for (let i = 0; i < data.length; i++) {
+      crc ^= data[i];
+      for (let b = 0; b < 8; b++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+    }
+    crc = (crc ^ 0xffffffff) >>> 0;
+
+    const lhLen = 30 + fn.length;
+    const cdLen = 46 + fn.length;
+    const cdOff = lhLen + data.length;
+    const out = new Uint8Array(cdOff + cdLen + 22);
+    const dv = new DataView(out.buffer);
+
+    // Local file header
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0x0800, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, data.length, true);
+    dv.setUint32(22, data.length, true);
+    dv.setUint16(26, fn.length, true);
+    out.set(fn, 30);
+    out.set(data, lhLen);
+
+    // Central directory header
+    dv.setUint32(cdOff + 0, 0x02014b50, true);
+    dv.setUint16(cdOff + 4, 20, true);
+    dv.setUint16(cdOff + 6, 20, true);
+    dv.setUint16(cdOff + 8, 0x0800, true);
+    dv.setUint32(cdOff + 16, crc, true);
+    dv.setUint32(cdOff + 20, data.length, true);
+    dv.setUint32(cdOff + 24, data.length, true);
+    dv.setUint16(cdOff + 28, fn.length, true);
+    out.set(fn, cdOff + 46);
+
+    // End of central directory
+    const eocdOff = cdOff + cdLen;
+    dv.setUint32(eocdOff + 0, 0x06054b50, true);
+    dv.setUint16(eocdOff + 8, 1, true);
+    dv.setUint16(eocdOff + 10, 1, true);
+    dv.setUint32(eocdOff + 12, cdLen, true);
+    dv.setUint32(eocdOff + 16, cdOff, true);
+    return out;
+  }
+
+  private downloadPhoneCompanionHtml(): void {
+    const blob = new Blob([phoneCompanionHtml], { type: 'text/html;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = 'sonopelvis_phone_probe.html';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  }
+
+  private downloadPhoneHttpsZip(): void {
+    const zipBytes = this.buildSingleFileZip('index.html', phoneCompanionHtml);
+    const copy = new Uint8Array(zipBytes.byteLength);
+    copy.set(zipBytes);
+    const blob = new Blob([copy.buffer], { type: 'application/zip' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = 'sonopelvis_phone_https.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  }
+
+  private downloadWifiServerScript(): void {
+    const blob = new Blob([serveHttpsPy], { type: 'text/x-python;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = 'serve_https.py';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  }
+
+  private refreshQR(): void {
+    const url = this.getPairingUrl();
+    const isLocalhostOrFile = !this.lanBaseUrl && (
+      !location.protocol.startsWith('http') ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1'
+    );
+
+    const localPreviewUrl = (() => {
+      const base = `${location.href.split('?')[0].split('#')[0]}`;
+      const rm = encodeURIComponent(this.room);
+      const pr = this.cloudPeerId ? `&peer=${encodeURIComponent(this.cloudPeerId)}` : '';
+      return location.protocol === 'file:' ? `${base}#controller&room=${rm}${pr}` : `${base}?controller=1&room=${rm}${pr}`;
+    })();
+    this.openCtrlLink.href = this.lanBaseUrl ? url : localPreviewUrl;
+
+    if (isLocalhostOrFile && !this.cloudPeerId) {
+      this.qrContainer.classList.add('is-setup');
+      this.qrContainer.innerHTML = `
+        <div class="pp-setup-card">
+          <b>📲 Link Companion Phone HTML</b>
+          <p>No server needed: open <code>sonopelvis_phone_probe.html</code> on your phone, then activate the Pairing QR here:</p>
+          <button id="ppStartPairBtn" type="button" class="chip on">🔗 Start Phone Pairing QR</button>
+          <div class="pp-sub-btns">
+            <button id="ppDlDropBtn" type="button" class="chip" title="Drop this zip onto app.netlify.com/drop for a free https:// link that unlocks Chrome Phone Gyro + Native Camera QR">⬇ HTTPS Drop .zip</button>
+            <button id="ppDlPhoneBtn" type="button" class="chip">⬇ Phone HTML</button>
+            <button id="ppDlServerBtn" type="button" class="chip" title="Optional local offline Wi-Fi HTTPS server">⬇ Offline .py</button>
+          </div>
+        </div>
+      `;
+      const startBtn = this.qrContainer.querySelector('#ppStartPairBtn') as HTMLButtonElement | null;
+      if (startBtn) startBtn.onclick = () => { void this.enableCloudWebRTC(); };
+      const dlDropBtn = this.qrContainer.querySelector('#ppDlDropBtn') as HTMLButtonElement | null;
+      if (dlDropBtn) dlDropBtn.onclick = () => this.downloadPhoneHttpsZip();
+      const dlPhoneBtn = this.qrContainer.querySelector('#ppDlPhoneBtn') as HTMLButtonElement | null;
+      if (dlPhoneBtn) dlPhoneBtn.onclick = () => this.downloadPhoneCompanionHtml();
+      const dlSrvBtn = this.qrContainer.querySelector('#ppDlServerBtn') as HTMLButtonElement | null;
+      if (dlSrvBtn) dlSrvBtn.onclick = () => this.downloadWifiServerScript();
+
+      this.qrUrlEl.textContent = `ROOM ${this.room} · Click above to generate QR`;
+      this.qrUrlEl.title = 'Click Start Phone Pairing QR to link with sonopelvis_phone_probe.html';
+      this.btnCloud.hidden = true;
+    } else {
+      this.qrContainer.classList.remove('is-setup');
+      this.qrContainer.innerHTML = renderQRCodeSVG(url, 152);
+      const label = url.startsWith('SONOPELVIS://')
+        ? `ROOM ${this.room} · Scan inside Phone HTML`
+        : (url.length > 68 ? url.slice(0, 65) + '…' : url);
+      this.qrUrlEl.textContent = label;
+      this.qrUrlEl.title = url;
+      this.btnCloud.hidden = !!this.cloudPeerId;
+    }
+
+    if (this.rtcConnected) {
+      this.serverHintEl.innerHTML = `<b style="color:#67f0a6">✅ Phone Linked (ROOM ${this.room})</b> · Streaming 60 Hz Body-Probe orientation.`;
+    } else if (this.lanBaseUrl) {
+      this.serverHintEl.innerHTML = `<b>LAN HTTPS Ready:</b> Scan QR with phone Camera app (same Wi-Fi/hotspot) for 60 Hz Gyro.`;
+    } else if (this.cloudPeerId) {
+      if (url.startsWith('https://')) {
+        this.serverHintEl.innerHTML = `
+          <b>HTTPS Phone QR Ready:</b> Scan with your phone's Camera app to open the HTTPS Phone Probe (60 Hz Gyro + auto-link Room <b>${this.room}</b>):
+          <input id="ppCompUrlInput" class="pp-comp-inp" type="url" placeholder="Hosted phone.html HTTPS URL (clear for offline QR)" value="${this.companionUrl.replace(/"/g, '&quot;')}" />
+        `;
+      } else {
+        this.serverHintEl.innerHTML = `
+          <b>Unlock Chrome Gyro &amp; Camera QR:</b> drop <button id="ppHintDropBtn" type="button" class="chip" title="Drop this zip onto app.netlify.com/drop for a free https:// link that unlocks Chrome Phone Gyro + Native Camera QR">⬇ HTTPS Drop .zip</button> onto <code>app.netlify.com/drop</code> &amp; paste URL below (or use Touch Pad / Photo on local HTML · Room <b>${this.room}</b>):
+          <input id="ppCompUrlInput" class="pp-comp-inp" type="url" placeholder="Paste https://...netlify.app URL to unlock Phone Gyro & Camera QR" value="${this.companionUrl.replace(/"/g, '&quot;')}" />
+        `;
+        const hintDropBtn = this.serverHintEl.querySelector('#ppHintDropBtn') as HTMLButtonElement | null;
+        if (hintDropBtn) hintDropBtn.onclick = () => this.downloadPhoneHttpsZip();
+      }
+      const inp = this.serverHintEl.querySelector('#ppCompUrlInput') as HTMLInputElement | null;
+      if (inp) {
+        inp.onchange = () => {
+          this.companionUrl = inp.value.trim();
+          try { localStorage.setItem('sp2_companion_url', this.companionUrl); } catch {}
+          this.refreshQR();
+        };
+      }
+    } else {
+      this.serverHintEl.innerHTML = `Use <b>sonopelvis_phone_probe.html</b> + <b>Start Phone Pairing QR</b> (WebRTC), or <code>serve_https.py</code> offline.`;
+    }
+  }
+
+  /** Lazily ensure MediaPipe PoseLandmarker is loaded (only invoked during Body Self-Scan cam). */
+  async ensurePoseModel(): Promise<PoseLandmarker | null> {
+    if (this.poseLandmarker) return this.poseLandmarker;
+    if (!this.poseLoading) {
+      this.poseError = null;
+      this.poseLoading = ensurePoseLandmarker()
+        .then((lm) => { this.poseLandmarker = lm; })
+        .catch((err: any) => { this.poseError = err?.message || 'Pose model load failed'; })
+        .finally(() => { this.poseLoading = null; });
+    }
+    await this.poseLoading;
+    return this.poseLandmarker;
+  }
+
+  setOpen(open: boolean): void {
+    this.openState = open;
+    this.drawer.hidden = !open;
+    if (
+      open &&
+      location.protocol === 'https:' &&
+      location.hostname !== 'localhost' &&
+      location.hostname !== '127.0.0.1' &&
+      !this.lanBaseUrl &&
+      !this.cloudPeerId &&
+      !this.hostPeer
+    ) {
+      void this.enableCloudWebRTC();
+    }
+  }
+
+  isOpen(): boolean {
+    return this.openState;
+  }
+
+  isFrozen(): boolean {
+    return this.frozen;
+  }
+
+  isTracking(): boolean {
+    return this.tracking;
+  }
+
+  private raycastSkin(origin: THREE.Vector3, dir: THREE.Vector3): THREE.Intersection | null {
+    const prevVis = this.cb.skin.visible;
+    this.cb.skin.visible = true;
+    this.ray.set(origin, dir);
+    const hits = this.ray.intersectObject(this.cb.skin, true);
+    this.cb.skin.visible = prevVis;
+    return hits.length ? hits[0] : null;
+  }
+
+  /** Re-anchor optical zero to the newly selected anatomical preset without losing IMU tare. */
+  resetPresetAnchor(): void {
+    this.captureCurrentSurfaceAsTare();
+    if (this.lastOptPos) this.optOrigin = [...this.lastOptPos];
+    this.fx.reset(); this.fy.reset(); this.fz.reset();
+    if (this.markersDetected.length) {
+      this.optBaseAngles = { ...this.optAngles };
+    }
+  }
+
+  private captureCurrentSurfaceAsTare(): void {
+    const { pose } = this.cb;
+    const beam = pose.beam.clone().normalize();
+    const start = pose.anchor.clone().addScaledVector(beam, -0.14);
+    const hit = this.raycastSkin(start, beam);
+    if (hit) {
+      this.tareSurface.copy(hit.point);
+      this.tareNormal.copy(smoothSkinNormal(hit, beam));
+    } else {
+      this.tareSurface.copy(pose.anchor).addScaledVector(beam, -0.04);
+      this.tareNormal.copy(beam).negate();
+    }
+    this.currentSurface.copy(this.tareSurface);
+    this.currentNormal.copy(this.tareNormal);
+    this.hasTareSurface = true;
+  }
+
+  private computeRawBodyAngles(q: THREE.Quaternion): { rotate: number; tilt: number; yaw: number } {
+    // Gravity-referenced phone axes in Earth ENU (+Z sky Up):
+    //   bottom charging port (-Y_p) points along ultrasound beam
+    //   left (-X_p) <-> right (+X_p LATERAL) axis rotates wrist angle
+    const vNegX = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
+    const vScreen = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const vBeam = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
+    const RAD2DEG = 180 / Math.PI;
+    return {
+      rotate: -Math.atan2(vNegX.z, vScreen.z) * RAD2DEG,
+      tilt: Math.asin(THREE.MathUtils.clamp(vBeam.z, -0.99, 0.99)) * RAD2DEG,
+      yaw: Math.atan2(vBeam.y, vBeam.x) * RAD2DEG,
+    };
+  }
+
+  tare(): void {
+    if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+    else {
+      this.tareSurface.copy(this.currentSurface);
+      this.tareNormal.copy(this.currentNormal);
+    }
+    if (this.hasImu) {
+      this.qTare.copy(this.imuQuat);
+      const raw = this.computeRawBodyAngles(this.imuQuat);
+      this.bodyRotOffset = raw.rotate;
+      this.bodyTiltOffset = raw.tilt;
+      this.bodyBeamRefYaw = raw.yaw;
+    }
+    if (this.lastOptPos) {
+      this.optOrigin = [...this.lastOptPos];
+    }
+    this.optBaseAngles = { ...this.optAngles };
+    this.frozenAngles = { rotate: 0, tilt: 0, rock: 0 };
+    this.fx.reset(0, performance.now() / 1000);
+    this.fy.reset(0, performance.now() / 1000);
+    this.fz.reset(0, performance.now() / 1000);
+    this.fRot.reset(0, performance.now() / 1000);
+    this.fTilt.reset(0, performance.now() / 1000);
+    this.fRock.reset(0, performance.now() / 1000);
+
+    if (this.scanMode === 'body') {
+      this.cb.pose.setBodySurfacePose(this.tareSurface, this.tareNormal, 0, 0, 0, this.autoPressMm, false);
+    } else {
+      this.cb.pose.rotate = 0;
+      this.cb.pose.tilt = 0;
+      this.cb.pose.rock = 0;
+      this.cb.pose.placeOnSurface(this.tareSurface, this.tareNormal, false);
+    }
+    this.lastEmitPos.copy(this.tareSurface);
+    this.lastEmitAng = { rotate: 0, tilt: 0, rock: 0 };
+    this.hasEmittedPose = true;
+    this.cb.onPoseChanged();
+  }
+
+  private releaseClutch(now: number): void {
+    if (this.hasImu) {
+      if (this.grip === 'body') {
+        const raw = this.computeRawBodyAngles(this.imuQuat);
+        this.bodyRotOffset = wrapDeg180(raw.rotate - this.frozenAngles.rotate);
+        this.bodyTiltOffset = raw.tilt - this.frozenAngles.tilt;
+        this.bodyBeamRefYaw = wrapDeg180(raw.yaw - this.frozenAngles.rock);
+      } else {
+        const eTarget = this.grip === 'standing'
+          ? new THREE.Euler(
+              THREE.MathUtils.degToRad(this.frozenAngles.tilt),
+              THREE.MathUtils.degToRad(-this.frozenAngles.rotate),
+              THREE.MathUtils.degToRad(this.frozenAngles.rock),
+              'YXZ'
+            )
+          : new THREE.Euler(
+              THREE.MathUtils.degToRad(this.frozenAngles.tilt),
+              THREE.MathUtils.degToRad(this.frozenAngles.rock),
+              THREE.MathUtils.degToRad(-this.frozenAngles.rotate),
+              'ZXY'
+            );
+        const qFrozen = new THREE.Quaternion().setFromEuler(eTarget);
+        this.qTare.copy(this.imuQuat).multiply(qFrozen.invert()).normalize();
+      }
+      this.fRot.reset(this.frozenAngles.rotate, now / 1000);
+      this.fTilt.reset(this.frozenAngles.tilt, now / 1000);
+      this.fRock.reset(this.frozenAngles.rock, now / 1000);
+    }
+    if (this.lastOptPos) this.optOrigin = [...this.lastOptPos];
+    this.tareSurface.copy(this.currentSurface);
+    this.tareNormal.copy(this.currentNormal);
+    this.fx.reset(0, now / 1000);
+    this.fy.reset(0, now / 1000);
+    this.fz.reset(0, now / 1000);
+    if (!this.hasImu) {
+      this.optBaseAngles = { ...this.optAngles };
+    }
+  }
+
+  private setClutchState(active: boolean, fromKeyUp = false): void {
+    const wasEffective = this.prevClutch;
+    this.spaceClutch = fromKeyUp ? false : active;
+    if (wasEffective && !this.spaceClutch) {
+      this.releaseClutch(performance.now());
+      this.prevClutch = false;
+    } else if (this.spaceClutch) {
+      this.prevClutch = true;
+    }
+  }
+
+  private computeRelativeImuAngles(): { rotate: number; tilt: number; rock: number } {
+    if (this.grip === 'body') {
+      const raw = this.computeRawBodyAngles(this.imuQuat);
+      if (this.bodyBeamRefYaw === null) this.bodyBeamRefYaw = raw.yaw;
+      const dYaw = wrapDeg180(raw.yaw - this.bodyBeamRefYaw);
+      // If user turns whole body >55 deg horizontally around room, re-anchor yaw baseline cleanly
+      if (Math.abs(dYaw) > 55) this.bodyBeamRefYaw = raw.yaw;
+      const rot = THREE.MathUtils.clamp(wrapDeg180(raw.rotate - this.bodyRotOffset), -180, 180);
+      const tilt = THREE.MathUtils.clamp(raw.tilt - this.bodyTiltOffset, -45, 45);
+      const rock = THREE.MathUtils.clamp(wrapDeg180(raw.yaw - this.bodyBeamRefYaw), -35, 35);
+      return { rotate: rot, tilt, rock };
+    }
+
+    const qRel = this.qTare.clone().invert().multiply(this.imuQuat).normalize();
+    const RAD2DEG = 180 / Math.PI;
+    if (this.grip === 'standing') {
+      const e = new THREE.Euler().setFromQuaternion(qRel, 'YXZ');
+      return {
+        rotate: Math.max(-180, Math.min(180, -e.y * RAD2DEG)),
+        tilt: Math.max(-45, Math.min(45, e.x * RAD2DEG)),
+        rock: Math.max(-35, Math.min(35, e.z * RAD2DEG)),
+      };
+    } else {
+      const e = new THREE.Euler().setFromQuaternion(qRel, 'ZXY');
+      return {
+        rotate: Math.max(-180, Math.min(180, -e.z * RAD2DEG)),
+        tilt: Math.max(-45, Math.min(45, e.x * RAD2DEG)),
+        rock: Math.max(-35, Math.min(35, e.y * RAD2DEG)),
+      };
+    }
+  }
+
+  private handleImuPacket(pkt: ImuPacket): void {
+    const now = performance.now();
+    const isClutchNow = !!pkt.clutch || this.spaceClutch;
+
+    const incomingGrip: GripMode =
+      pkt.grip === 'flat' ? 'flat' : pkt.grip === 'standing' ? 'standing' : 'body';
+
+    if (!this.hasImu) {
+      this.hasImu = true;
+      this.imuQuat.set(pkt.q[0], pkt.q[1], pkt.q[2], pkt.q[3]).normalize();
+      this.qTare.copy(this.imuQuat);
+      this.grip = incomingGrip;
+      this.bodyRotOffset = 0;
+      this.bodyTiltOffset = 0;
+      this.bodyBeamRefYaw = this.computeRawBodyAngles(this.imuQuat).yaw;
+      this.lastTareSeq = pkt.tareSeq;
+      if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+      this.lastEmitAng = { rotate: this.cb.pose.rotate, tilt: this.cb.pose.tilt, rock: this.cb.pose.rock };
+      this.hasEmittedPose = true;
+    } else {
+      this.imuQuat.set(pkt.q[0], pkt.q[1], pkt.q[2], pkt.q[3]).normalize();
+      if (incomingGrip !== this.grip) {
+        this.grip = incomingGrip;
+        this.bodyRotOffset = 0;
+        this.bodyTiltOffset = 0;
+        this.bodyBeamRefYaw = this.computeRawBodyAngles(this.imuQuat).yaw;
+        this.qTare.copy(this.imuQuat);
+      }
+    }
+
+    this.imuCountWindow.push(now);
+    while (this.imuCountWindow.length && now - this.imuCountWindow[0] > 1000) {
+      this.imuCountWindow.shift();
+    }
+
+    if (pkt.freeze !== this.lastFreeze) {
+      this.lastFreeze = pkt.freeze;
+      this.frozen = pkt.freeze;
+      this.cb.onFreezeChanged?.(this.frozen);
+    }
+
+    if (pkt.tareSeq !== this.lastTareSeq && this.lastTareSeq !== -1) {
+      this.lastTareSeq = pkt.tareSeq;
+      this.tare();
+      this.prevClutch = isClutchNow;
+      return;
+    }
+    this.lastTareSeq = pkt.tareSeq;
+
+    // Seamless Clutch Release: adjust qTare / body offsets so pose stays identical -> 0 jump
+    if (this.prevClutch && !isClutchNow) {
+      this.releaseClutch(now);
+    }
+    this.prevClutch = isClutchNow;
+
+    if (isClutchNow || this.frozen) {
+      return;
+    }
+
+    const ang = this.computeRelativeImuAngles();
+    const tSec = now / 1000;
+    const r = this.fRot.filter(ang.rotate, tSec);
+    const tl = this.fTilt.filter(ang.tilt, tSec);
+    const rk = this.fRock.filter(ang.rock, tSec);
+    this.frozenAngles = { rotate: r, tilt: tl, rock: rk };
+
+    if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+    const angMoved = this.hasEmittedPose
+      ? Math.max(
+          Math.abs(r - this.lastEmitAng.rotate),
+          Math.abs(tl - this.lastEmitAng.tilt),
+          Math.abs(rk - this.lastEmitAng.rock)
+        )
+      : Infinity;
+    if (angMoved > 0.06) {
+      if (this.scanMode === 'body' && this.currentNormal.lengthSq() > 0.5) {
+        this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, r, tl, rk, this.autoPressMm, true);
+      } else {
+        this.cb.pose.rotate = r;
+        this.cb.pose.tilt = tl;
+        this.cb.pose.rock = rk;
+        this.cb.pose.apply();
+      }
+      this.lastEmitAng = { rotate: r, tilt: tl, rock: rk };
+      this.hasEmittedPose = true;
+      this.cb.onUserMovedProbe();
+      this.cb.onPoseChanged();
+    }
+    this.updateTelemetry(null);
+  }
+
+  async startWebcam(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.telemetryEl.textContent = 'Webcam API requires HTTPS or localhost';
+      return;
+    }
+    try {
+      if (this.scanMode === 'body') {
+        this.telemetryEl.textContent = 'Loading Body Pose AI…';
+        void this.ensurePoseModel();
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        audio: false,
+      });
+      this.demoMode = false;
+      this.btnDemo.classList.remove('on');
+      await this.startWithStream(stream);
+    } catch (err: any) {
+      this.telemetryEl.textContent = err?.message || 'Camera permission denied';
+    }
+  }
+
+  /** Attach an arbitrary MediaStream (real webcam or synthetic canvas stream). */
+  async startWithStream(stream: MediaStream): Promise<void> {
+    this.stopTracking(false);
+    this.stream = stream;
+    this.video.srcObject = stream;
+    (stream.getVideoTracks()[0] as any)?.requestFrame?.();
+    await Promise.race([
+      this.video.play().catch(() => {}),
+      new Promise<void>((r) => setTimeout(r, 250)),
+    ]);
+
+    this.tracking = true;
+    this.optOrigin = null;
+    this.lastOptPos = null;
+    this.hasEmittedPose = false;
+    this.lastBodyAspect = null;
+    this.bodyMapper.resetFilters();
+    if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+
+    this.btnCam.textContent = this.demoMode
+      ? (this.scanMode === 'body' ? '📷 Start Body Cam' : '📷 Start Webcam')
+      : '⏹ Stop Cam';
+    this.btnCam.classList.toggle('on', !this.demoMode);
+    this.btnDemo.textContent = this.demoMode
+      ? '⏹ Stop Demo'
+      : (this.scanMode === 'body' ? '🧪 Demo Body' : '🧪 Demo Phone');
+    this.btnDemo.classList.toggle('on', this.demoMode);
+    this.cb.onTrackingChanged?.(true);
+
+    const tick = () => {
+      if (!this.tracking) return;
+      this.processFrame();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  /** Built-in Demo Body Self-Scan cycling PENG -> S-FICB -> IA Hip -> Posterior PHPN without needing a physical webcam. */
+  async startDemoBody(): Promise<void> {
+    this.stopTracking(false);
+    this.scanMode = 'body';
+    this.demoMode = true;
+    this.tracking = true;
+    this.lastBodyAspect = null;
+    this.hasEmittedPose = false;
+    this.bodyMapper.resetFilters();
+    this.updateModeUI();
+    if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+
+    this.btnCam.textContent = '📷 Start Body Cam';
+    this.btnCam.classList.remove('on');
+    this.btnDemo.textContent = '⏹ Stop Demo';
+    this.btnDemo.classList.add('on');
+    this.cb.onTrackingChanged?.(true);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    let stopped = false;
+    const t0 = performance.now();
+
+    const step = () => {
+      if (stopped || !this.tracking) return;
+      const t = (performance.now() - t0) / 1000;
+      const frame = renderSyntheticBodyScanFrame(ctx, 480, 360, t);
+      this.demoBodyPhaseRot = frame.phaseRotateDeg;
+      this.demoBodyPhaseTilt = frame.phaseTiltDeg;
+      this.processBodyFrame(canvas, frame.lm, t + 100);
+      this.rafId = requestAnimationFrame(step);
+    };
+
+    this.demoCleanup = () => { stopped = true; };
+    step();
+  }
+
+  /** Legacy Desk Marker virtual phone canvas animation. */
+  async startDemoPhone(): Promise<void> {
+    this.stopTracking(false);
+    this.scanMode = 'desk';
+    this.demoMode = true;
+    this.tracking = true;
+    this.optOrigin = null;
+    this.lastOptPos = null;
+    this.hasEmittedPose = false;
+    this.updateModeUI();
+    if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+
+    this.btnCam.textContent = '📷 Start Webcam';
+    this.btnCam.classList.remove('on');
+    this.btnDemo.textContent = '⏹ Stop Demo';
+    this.btnDemo.classList.add('on');
+    this.cb.onTrackingChanged?.(true);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d')!;
+    let stopped = false;
+    const t0 = performance.now();
+
+    const step = () => {
+      if (stopped || !this.tracking) return;
+      const t = (performance.now() - t0) / 1000;
+      ctx.fillStyle = '#252b34';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const cx = 240 + Math.sin(t * 0.9) * 62;
+      const cy = 180 + Math.sin(t * 1.4) * 16;
+      const rot = Math.sin(t * 0.65) * 0.14;
+      const sc = 1.0 + Math.sin(t * 0.8) * 0.09;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.scale(sc, sc);
+      ctx.fillStyle = '#0e1116';
+      ctx.fillRect(-54, -112, 108, 224);
+      drawDualMarkerCardCanvas(ctx, 0, -10, 84);
+      ctx.fillStyle = '#ff8a3d';
+      ctx.fillRect(-42, -94, 5, 168);
+      ctx.fillStyle = '#18202a';
+      ctx.fillRect(-42, 74, 84, 30);
+      ctx.restore();
+
+      this.processImageSource(canvas);
+      this.rafId = requestAnimationFrame(step);
+    };
+
+    this.demoCleanup = () => { stopped = true; };
+    step();
+  }
+
+  stopTracking(resetButtons = true): void {
+    const wasTracking = this.tracking;
+    this.tracking = false;
+    cancelAnimationFrame(this.rafId);
+    if (this.demoCleanup) {
+      this.demoCleanup();
+      this.demoCleanup = null;
+    }
+    if (this.stream) {
+      for (const tr of this.stream.getTracks()) tr.stop();
+      this.stream = null;
+    }
+    this.video.srcObject = null;
+    this.demoMode = false;
+    if (resetButtons) {
+      this.btnCam.textContent = this.scanMode === 'body' ? '📷 Start Body Cam' : '📷 Start Webcam';
+      this.btnCam.classList.add('on');
+      this.btnDemo.textContent = this.scanMode === 'body' ? '🧪 Demo Body' : '🧪 Demo Phone';
+      this.btnDemo.classList.remove('on');
+      this.telemetryEl.textContent = this.scanMode === 'body'
+        ? 'Camera stopped · Aim webcam at your Right Hip'
+        : 'Camera stopped';
+    }
+    if (wasTracking) this.cb.onTrackingChanged?.(false);
+  }
+
+  private processFrame(): void {
+    if (this.video.readyState < 2 || !this.video.videoWidth) return;
+    if (this.scanMode === 'body') {
+      this.processBodyFrame(this.video);
+    } else {
+      this.processImageSource(this.video);
+    }
+  }
+
+  /** Detect Body Pose + ArUco markers, project scanning hand/probe onto Right Hip 3D skin, and draw mirrored AR overlay. */
+  public processBodyFrame(
+    src: CanvasImageSource,
+    lmOverride?: PoseLandmark2D[] | null,
+    nowSec: number = performance.now() / 1000
+  ): { aspect: BodyAspect | null; zone: string } {
+    const W = 480, H = 360;
+    if (this.captureCanvas.width !== W || this.captureCanvas.height !== H) {
+      this.captureCanvas.width = W;
+      this.captureCanvas.height = H;
+    }
+    this.capCtx.drawImage(src, 0, 0, W, H);
+    const img = this.capCtx.getImageData(0, 0, W, H);
+    const markers = detectMarkers(img);
+    this.markersDetected = markers;
+
+    let lm: PoseLandmark2D[] | null = lmOverride ?? null;
+    let worldLm: PoseLandmark2D[] | null = lmOverride ?? null;
+    if (!lm && !this.bodyMapper.hasLapCalibration() && !this.bodyMapper.getOverrideLandmarks() && this.poseLandmarker) {
+      const det = detectPoseLandmarks(this.poseLandmarker, src as TexImageSource, nowSec * 1000);
+      if (det) { lm = det.lm; worldLm = det.worldLm; }
+    }
+
+    const est = this.bodyMapper.estimate(lm, worldLm, markers, W, H, nowSec);
+    let target = null;
+
+    if (est?.valid) {
+      if (this.syncCamera && est.aspect !== this.lastBodyAspect) {
+        this.lastBodyAspect = est.aspect;
+        const cp = aspectCameraPose(est.aspect);
+        this.cb.onBodyAspectChanged?.(est.aspect, cp.pos, cp.target);
+      }
+      if (this.lastBodyPhiDeg !== null && Math.abs(wrapDeg180(est.phiViewDeg - this.lastBodyPhiDeg)) > 45) {
+        this.bodyBeamRefYaw = null;
+      }
+      this.lastBodyPhiDeg = est.phiViewDeg;
+
+      target = this.bodyMapper.projectToRightHipSkin(est, this.cb.skin, smoothSkinNormal);
+    }
+
+    const lapPrompt =
+      this.lapCalStep === 1 ? 'TAP 1/2: Click your Right ASIS (outer hip bone)' :
+      this.lapCalStep === 2 ? 'TAP 2/2: Click your Pubic Midline (medial crease)' : null;
+
+    drawBodyAROverlay(
+      this.pCtx,
+      this.captureCanvas,
+      W,
+      H,
+      this.preview.width,
+      this.preview.height,
+      this.mount === 'facing',
+      est,
+      target,
+      markers,
+      this.lapClick1,
+      lapPrompt
+    );
+
+    const isClutch = this.prevClutch || this.spaceClutch;
+    if (target && !isClutch && !this.frozen) {
+      this.currentSurface.copy(target.point);
+      this.currentNormal.copy(target.outwardNormal);
+      this.lastBodyZone = target.zone;
+      this.autoPressMm = target.autoPressMm;
+
+      let rot = this.cb.pose.rotate;
+      let tilt = this.cb.pose.tilt;
+      let rock = this.cb.pose.rock;
+
+      if (this.hasImu) {
+        rot = this.frozenAngles.rotate;
+        tilt = this.frozenAngles.tilt;
+        rock = this.frozenAngles.rock;
+      } else if (this.demoMode) {
+        rot = this.demoBodyPhaseRot;
+        tilt = this.demoBodyPhaseTilt;
+        rock = 0;
+      }
+
+      this.cb.pose.setBodySurfacePose(target.point, target.outwardNormal, rot, tilt, rock, target.autoPressMm, true);
+
+      const distMoved = this.hasEmittedPose ? target.point.distanceTo(this.lastEmitPos) : Infinity;
+      const angMoved = this.hasEmittedPose
+        ? Math.max(
+            Math.abs(rot - this.lastEmitAng.rotate),
+            Math.abs(tilt - this.lastEmitAng.tilt),
+            Math.abs(rock - this.lastEmitAng.rock)
+          )
+        : Infinity;
+
+      if (distMoved > 0.00012 || angMoved > 0.06) {
+        this.lastEmitPos.copy(target.point);
+        this.lastEmitAng = { rotate: rot, tilt, rock };
+        this.hasEmittedPose = true;
+        this.cb.onUserMovedProbe();
+        this.cb.onPoseChanged();
+      }
+    }
+
+    const hz = this.imuCountWindow.length;
+    const p = this.cb.pose;
+    const srcTag = est?.probeSource === 'aruco' ? 'ArUco' : (est?.probeSource === 'hand' ? 'Hand' : 'NoProbe');
+    const imuTag = this.hasImu ? `IMU ${hz}Hz` : (this.demoMode ? 'Demo' : (this.poseLoading ? 'AI Loading…' : (this.poseError ? 'Lap Cal Only' : 'Cam Only')));
+    const zoneTag = target?.zone ?? this.lastBodyZone ?? 'Show pelvis/lap + scanning hand';
+    this.telemetryEl.textContent = `${zoneTag} · ${srcTag}+${imuTag} · R:${p.rotate.toFixed(0)}° T:${p.tilt.toFixed(0)}°`;
+
+    return { aspect: est?.aspect ?? null, zone: target?.zone ?? '' };
+  }
+
+  /** Detect Dual-Marker ArUco targets in Desk Marker mode, update preview overlay, and fuse 6-DoF probe pose. */
+  public processImageSource(src: CanvasImageSource, nowSec: number = performance.now() / 1000): OpticalPose | null {
+    const W = 480, H = 360;
+    if (this.captureCanvas.width !== W || this.captureCanvas.height !== H) {
+      this.captureCanvas.width = W;
+      this.captureCanvas.height = H;
+    }
+    this.capCtx.drawImage(src, 0, 0, W, H);
+    const img = this.capCtx.getImageData(0, 0, W, H);
+    const markers = detectMarkers(img);
+    this.markersDetected = markers;
+
+    // Draw scaled preview + overlay quads
+    this.pCtx.drawImage(this.captureCanvas, 0, 0, this.preview.width, this.preview.height);
+    const sx = this.preview.width / W, sy = this.preview.height / H;
+    for (const m of markers) {
+      this.pCtx.strokeStyle = '#3ef095';
+      this.pCtx.lineWidth = 2;
+      this.pCtx.beginPath();
+      this.pCtx.moveTo(m.corners[0].x * sx, m.corners[0].y * sy);
+      for (let i = 1; i < 4; i++) this.pCtx.lineTo(m.corners[i].x * sx, m.corners[i].y * sy);
+      this.pCtx.closePath();
+      this.pCtx.stroke();
+      this.pCtx.fillStyle = '#ff8a3d';
+      this.pCtx.fillRect(m.corners[0].x * sx - 3, m.corners[0].y * sy - 3, 6, 6);
+      this.pCtx.font = '700 10px monospace';
+      this.pCtx.fillStyle = '#3ef095';
+      this.pCtx.fillText(`ID${m.id}`, m.center.x * sx - 10, m.center.y * sy + 3);
+    }
+
+    const optPose = estimatePhonePose(markers, W, H);
+    if (!optPose) {
+      this.updateTelemetry(null);
+      return null;
+    }
+
+    this.lastOptPos = optPose.pos;
+    this.optAngles = optPose.euler;
+    const isClutch = this.prevClutch || this.spaceClutch;
+    if (isClutch || this.frozen) {
+      this.updateTelemetry(optPose);
+      return optPose;
+    }
+
+    if (!this.optOrigin) {
+      this.optOrigin = [...optPose.pos];
+      this.optBaseAngles = { ...optPose.euler };
+      if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+      this.fx.reset(0, nowSec);
+      this.fy.reset(0, nowSec);
+      this.fz.reset(0, nowSec);
+      this.updateTelemetry(optPose);
+      return optPose;
+    }
+
+    const tSec = nowSec;
+    const dx = this.fx.filter(optPose.pos[0] - this.optOrigin[0], tSec);
+    const dy = this.fy.filter(optPose.pos[1] - this.optOrigin[1], tSec);
+    const dz = this.fz.filter(optPose.pos[2] - this.optOrigin[2], tSec);
+
+    const sens = this.sensitivity;
+    const dHoriz = (this.mount === 'facing' ? -dx : dx) * sens * 0.95;
+    const dVert = (this.mount === 'facing' ? -dz : -dy) * sens * 0.95;
+
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.cb.camera.quaternion);
+    camRight.y = 0;
+    if (camRight.lengthSq() < 1e-4) camRight.set(1, 0, 0);
+    camRight.normalize();
+    const cranAxis = new THREE.Vector3(0, 1, 0);
+
+    const cand = this.tareSurface
+      .clone()
+      .addScaledVector(camRight, dHoriz)
+      .addScaledVector(cranAxis, dVert);
+
+    const rayOrigin = cand.clone().addScaledVector(this.tareNormal, 0.16);
+    const rayDir = this.tareNormal.clone().negate();
+    const hit = this.raycastSkin(rayOrigin, rayDir);
+    if (hit) {
+      const hitPt = hit.point;
+      const hitN = smoothSkinNormal(hit, rayDir);
+      this.currentSurface.copy(hitPt);
+      this.currentNormal.copy(hitN);
+
+      if (!this.hasImu) {
+        const dRot = optPose.euler.rotate - this.optBaseAngles.rotate;
+        const dTilt = optPose.euler.tilt - this.optBaseAngles.tilt;
+        const dRock = optPose.euler.rock - this.optBaseAngles.rock;
+        this.cb.pose.rotate = Math.max(-180, Math.min(180, this.fRot.filter(dRot, tSec)));
+        this.cb.pose.tilt = Math.max(-45, Math.min(45, this.fTilt.filter(dTilt, tSec)));
+        this.cb.pose.rock = Math.max(-35, Math.min(35, this.fRock.filter(dRock, tSec)));
+      }
+      this.cb.pose.placeOnSurface(hitPt, hitN, true);
+
+      const distMoved = this.hasEmittedPose ? hitPt.distanceTo(this.lastEmitPos) : Infinity;
+      const angMoved = this.hasEmittedPose
+        ? Math.max(
+            Math.abs(this.cb.pose.rotate - this.lastEmitAng.rotate),
+            Math.abs(this.cb.pose.tilt - this.lastEmitAng.tilt),
+            Math.abs(this.cb.pose.rock - this.lastEmitAng.rock)
+          )
+        : Infinity;
+
+      if (distMoved > 0.00012 || angMoved > 0.06) {
+        this.lastEmitPos.copy(hitPt);
+        this.lastEmitAng = { rotate: this.cb.pose.rotate, tilt: this.cb.pose.tilt, rock: this.cb.pose.rock };
+        this.hasEmittedPose = true;
+        this.cb.onUserMovedProbe();
+        this.cb.onPoseChanged();
+      }
+    }
+    this.updateTelemetry(optPose);
+    return optPose;
+  }
+
+  private updateTelemetry(optPose: OpticalPose | null): void {
+    const hz = this.imuCountWindow.length;
+    const mk = this.markersDetected.length;
+    const isClutch = this.prevClutch || this.spaceClutch;
+    const p = this.cb.pose;
+    const modeTag = isClutch ? 'CLUTCH' : (this.frozen ? 'FROZEN' : (this.hasImu ? `IMU ${hz}Hz` : 'OPTICAL'));
+    if (this.scanMode === 'body') {
+      const zTag = this.lastBodyZone || 'Body Idle';
+      this.telemetryEl.textContent = `${zTag} · ${modeTag} · R:${p.rotate.toFixed(0)}° T:${p.tilt.toFixed(0)}° Rk:${p.rock.toFixed(0)}°`;
+      return;
+    }
+    const posStr = optPose
+      ? `(${(optPose.pos[0] * 100).toFixed(1)}, ${(optPose.pos[2] * 100).toFixed(0)}cm)`
+      : (this.tracking ? 'searching…' : 'cam off');
+    this.telemetryEl.textContent = `Mk:${mk}/2 · ${modeTag} · R:${p.rotate.toFixed(0)}° T:${p.tilt.toFixed(0)}° Rk:${p.rock.toFixed(0)}° · ${posStr}`;
+  }
+
+  getDebugState() {
+    return {
+      room: this.room,
+      scanMode: this.scanMode,
+      tracking: this.tracking,
+      hasImu: this.hasImu,
+      grip: this.grip,
+      frozen: this.frozen,
+      clutch: this.prevClutch || this.spaceClutch,
+      markersDetected: this.markersDetected.map((m) => m.id),
+      lastOptPos: this.lastOptPos,
+      currentSurface: this.currentSurface.toArray(),
+      lastBodyAspect: this.lastBodyAspect,
+      lastBodyZone: this.lastBodyZone,
+      autoPressMm: this.autoPressMm,
+      hasLapCalibration: this.bodyMapper.hasLapCalibration(),
+      poseLoaded: this.poseLandmarker !== null,
+      imuHz: this.imuCountWindow.length,
+      cloudPeerId: this.cloudPeerId,
+      rtcConnected: this.rtcConnected,
+    };
+  }
+
+  dispose(): void {
+    this.stopTracking();
+    this.bc?.close();
+    this.sse?.close();
+    try { this.hostPeer?.destroy(); } catch {}
+    if (this.keyDownFn) window.removeEventListener('keydown', this.keyDownFn);
+    if (this.keyUpFn) window.removeEventListener('keyup', this.keyUpFn);
+  }
+}
