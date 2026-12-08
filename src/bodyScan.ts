@@ -38,9 +38,12 @@ export interface PointXY {
 
 export type BodyAspect = 'ANTERIOR' | 'LATERAL' | 'POSTERIOR';
 
+export type BodyTrackingQuality = 'LOCKED' | 'ESTIMATED' | 'HELD';
+
 export interface BodyScanEstimate {
   valid: boolean;
   calibratedLap: boolean;
+  trackingQuality?: BodyTrackingQuality;
   aspect: BodyAspect;
   phiViewDeg: number; // 0 = Anterior, -90 = Right Lateral, +/-180 = Posterior
   pxPerMeter: number;
@@ -71,6 +74,7 @@ export const MODEL_RH_CENTER = new THREE.Vector3(0.0072, 0.0169, 0.0021); // Hea
 const MODEL_INTER_HIP_M = 0.1456; // 2 * (midline 0.0800 - 0.0072)
 const MODEL_TORSO_M = 0.44;
 const MODEL_FEMUR_M = 0.41;
+const MODEL_SHOULDER_SPAN_M = 0.285;
 const MODEL_ASIS_2D = { x: -0.0386, y: 0.0800 };
 const MODEL_PUBIS_2D = { x: 0.0780, y: -0.0150 };
 const MODEL_AP_DIST_M = Math.hypot(MODEL_PUBIS_2D.x - MODEL_ASIS_2D.x, MODEL_PUBIS_2D.y - MODEL_ASIS_2D.y); // 0.1504 m
@@ -130,9 +134,9 @@ export async function ensurePoseLandmarker(): Promise<PoseLandmarker> {
         baseOptions: { modelAssetPath: modelPath, delegate },
         runningMode: 'VIDEO',
         numPoses: 1,
-        minPoseDetectionConfidence: 0.45,
-        minPosePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
+        minPoseDetectionConfidence: 0.20,
+        minPosePresenceConfidence: 0.20,
+        minTrackingConfidence: 0.20,
       });
 
     if (preferCpu) {
@@ -214,13 +218,28 @@ export function classifyRightHipZone(hitPt: THREE.Vector3, outNormal: THREE.Vect
 
 /* ------------------------------------------------------------------ BodyHipMapper */
 
+interface PersistedPelvis {
+  hipCenterPx: PointXY;
+  leftHipPx: PointXY;
+  uCranPx: PointXY;
+  uMedPx: PointXY;
+  pxPerMeter: number;
+  phiRad: number;
+  ts: number;
+}
+
 export class BodyHipMapper {
   private lapCal: { asis: PointXY; pubis: PointXY; w: number; h: number } | null = null;
   private tareOffsetM = new THREE.Vector3();
   private overridePose: { lm: PoseLandmark2D[]; worldLm?: PoseLandmark2D[] } | null = null;
   private flipLR = false;
 
+  private lastPelvis: PersistedPelvis | null = null;
   private learnedHandOffset: PointXY | null = null;
+  private fHipX = new OneEuroFilter(1.7, 0.03);
+  private fHipY = new OneEuroFilter(1.7, 0.03);
+  private fLHipX = new OneEuroFilter(1.7, 0.03);
+  private fLHipY = new OneEuroFilter(1.7, 0.03);
   private fScale = new OneEuroFilter(1.5, 0.02);
   private fCosPhi = new OneEuroFilter(1.8, 0.03);
   private fSinPhi = new OneEuroFilter(1.8, 0.03);
@@ -259,6 +278,11 @@ export class BodyHipMapper {
   }
 
   resetFilters(): void {
+    this.lastPelvis = null;
+    this.fHipX.reset();
+    this.fHipY.reset();
+    this.fLHipX.reset();
+    this.fLHipY.reset();
     this.fScale.reset();
     this.fCosPhi.reset();
     this.fSinPhi.reset();
@@ -283,13 +307,14 @@ export class BodyHipMapper {
     const lm = this.overridePose?.lm ?? lmRaw;
     const worldLm = this.overridePose?.worldLm ?? worldLmRaw ?? lm;
 
-    // 1. Compute anatomical pelvic coordinate frame in image pixels
+    // 1. Compute anatomical pelvic coordinate frame in image pixels (4-tier resilient solver)
     let hipCenterPx: PointXY;
     let leftHipPx: PointXY;
     let uCranPx: PointXY;
     let uMedPx: PointXY;
     let pxPerMeter: number;
     let phiRad = 0;
+    let trackingQuality: BodyTrackingQuality = 'LOCKED';
 
     if (this.lapCal) {
       const sx = width / this.lapCal.w;
@@ -322,19 +347,21 @@ export class BodyHipMapper {
         y: hipCenterPx.y + uMedPx.y * MODEL_INTER_HIP_M * pxPerMeter,
       };
       phiRad = 0;
-    } else {
-      if (!lm || lm.length < 27) return null;
-      let rh = lm[POSE_IDX.R_HIP];
-      let lh = lm[POSE_IDX.L_HIP];
-      if (!rh || !lh || (rh.visibility ?? 1) < 0.2 || (lh.visibility ?? 1) < 0.2) return null;
-
-      const ls = lm[POSE_IDX.L_SHOULDER];
-      const rs = lm[POSE_IDX.R_SHOULDER];
+      trackingQuality = 'LOCKED';
+    } else if (lm && lm.length >= 25) {
+      let rh: PoseLandmark2D | undefined = lm[POSE_IDX.R_HIP];
+      let lh: PoseLandmark2D | undefined = lm[POSE_IDX.L_HIP];
+      let rs: PoseLandmark2D | undefined = lm[POSE_IDX.R_SHOULDER];
+      let ls: PoseLandmark2D | undefined = lm[POSE_IDX.L_SHOULDER];
       const nose = lm[POSE_IDX.NOSE];
+
+      const lsVis = ls ? (ls.visibility ?? 1) : 0;
+      const rsVis = rs ? (rs.visibility ?? 1) : 0;
+      const shouldersVisible = !!ls && !!rs && lsVis >= 0.22 && rsVis >= 0.22;
       const shouldersWellInFrame =
         !!ls && !!rs &&
-        (ls.visibility ?? 0) > 0.55 && (rs.visibility ?? 0) > 0.55 &&
-        ls.y > 0.12 && rs.y > 0.12 && ls.y < 0.75 && rs.y < 0.75;
+        lsVis > 0.55 && rsVis > 0.55 &&
+        ls.y > 0.10 && rs.y > 0.10 && ls.y < 0.78 && rs.y < 0.78;
       const wNoseZ = worldLm?.[POSE_IDX.NOSE]?.z ?? nose?.z ?? -0.2;
       const wShMidZ = ((worldLm?.[POSE_IDX.L_SHOULDER]?.z ?? ls?.z ?? 0) + (worldLm?.[POSE_IDX.R_SHOULDER]?.z ?? rs?.z ?? 0)) * 0.5;
       const isGenuinePosterior =
@@ -342,75 +369,194 @@ export class BodyHipMapper {
         !!nose && (nose.visibility ?? 0) > 0.55 && nose.y > 0.03 &&
         wNoseZ > wShMidZ + 0.08;
 
-      // Enforce anatomical Front-Facing Hip Parity unless user genuinely turned around with head+shoulders visible:
-      // On unmirrored raw webcam (!flipLR), the user's Right Hip has smaller raw x (right side of mirrored display).
-      if (!isGenuinePosterior) {
-        const wantRhSmallerX = !this.flipLR;
-        if ((wantRhSmallerX && rh.x > lh.x) || (!wantRhSmallerX && rh.x < lh.x)) {
-          const tmp = rh; rh = lh; lh = tmp;
+      const wantRightSmallerX = isGenuinePosterior ? this.flipLR : !this.flipLR;
+      if (rs && ls) {
+        if ((wantRightSmallerX && rs.x > ls.x) || (!wantRightSmallerX && rs.x < ls.x)) {
+          const tmpS = rs; rs = ls; ls = tmpS;
         }
-      } else if (this.flipLR) {
-        const tmp = rh; rh = lh; lh = tmp;
+      }
+      if (rh && lh) {
+        if ((wantRightSmallerX && rh.x > lh.x) || (!wantRightSmallerX && rh.x < lh.x)) {
+          const tmpH = rh; rh = lh; lh = tmpH;
+        }
       }
 
-      hipCenterPx = { x: rh.x * width, y: rh.y * height };
-      leftHipPx = { x: lh.x * width, y: lh.y * height };
+      const rhVis = rh ? (rh.visibility ?? 1) : 0;
+      const lhVis = lh ? (lh.visibility ?? 1) : 0;
+      const shDistPx = (shouldersVisible && rs && ls)
+        ? Math.hypot((ls.x - rs.x) * width, (ls.y - rs.y) * height)
+        : 0;
 
-      const rkCand = lm[POSE_IDX.R_KNEE];
-      const lkCand = lm[POSE_IDX.L_KNEE];
-      const rk = (rkCand && lkCand && Math.abs(lkCand.x - rh.x) < Math.abs(rkCand.x - rh.x)) ? lkCand : rkCand;
+      let rawRhPx: PointXY | null = null;
+      let rawLhPx: PointXY | null = null;
 
-      let rawCran: PointXY = { x: 0, y: -1 };
-      let torsoPx = 0;
-      let femurPx = 0;
+      if (rh && lh && rhVis >= 0.12 && lhVis >= 0.12) {
+        // Tier 1: Direct Dual-Hip lock
+        rawRhPx = { x: rh.x * width, y: rh.y * height };
+        rawLhPx = { x: lh.x * width, y: lh.y * height };
+        trackingQuality = 'LOCKED';
+      } else if (rh && lh && (rhVis >= 0.14 || lhVis >= 0.14)) {
+        // Tier 2: Single-Hip Hand/Phone Occlusion Recovery (e.g. scanning hand covering Right Hip!)
+        const medSign = wantRightSmallerX ? 1 : -1;
+        let interVec: PointXY;
+        if (shouldersVisible && rs && ls && shDistPx > 22) {
+          const shUnit = norm2((ls.x - rs.x) * width, (ls.y - rs.y) * height);
+          const estHipSpan = shDistPx * (MODEL_INTER_HIP_M / MODEL_SHOULDER_SPAN_M);
+          interVec = { x: shUnit.x * estHipSpan, y: shUnit.y * estHipSpan };
+        } else if (this.lastPelvis && nowSec - this.lastPelvis.ts < 5.0) {
+          interVec = {
+            x: this.lastPelvis.leftHipPx.x - this.lastPelvis.hipCenterPx.x,
+            y: this.lastPelvis.leftHipPx.y - this.lastPelvis.hipCenterPx.y,
+          };
+        } else {
+          interVec = { x: medSign * width * 0.16, y: 0 };
+        }
 
-      if (ls && rs && (ls.visibility ?? 1) >= 0.25 && (rs.visibility ?? 1) >= 0.25) {
-        const shMidX = (ls.x + rs.x) * 0.5 * width;
-        const shMidY = (ls.y + rs.y) * 0.5 * height;
-        const hipMidX = (rh.x + lh.x) * 0.5 * width;
-        const hipMidY = (rh.y + lh.y) * 0.5 * height;
-        torsoPx = Math.hypot(shMidX - hipMidX, shMidY - hipMidY);
-        if (torsoPx > 20) rawCran = norm2(shMidX - hipMidX, shMidY - hipMidY);
-      } else if (rk && (rk.visibility ?? 1) >= 0.25) {
-        femurPx = Math.hypot(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
-        if (femurPx > 20) rawCran = norm2(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
+        if (lhVis >= rhVis) {
+          rawLhPx = { x: lh.x * width, y: lh.y * height };
+          const synthRh = { x: rawLhPx.x - interVec.x, y: rawLhPx.y - interVec.y };
+          const predRh = { x: rh.x * width, y: rh.y * height };
+          const predOk = Math.hypot(predRh.x - synthRh.x, predRh.y - synthRh.y) < Math.hypot(interVec.x, interVec.y) * 1.1;
+          rawRhPx = predOk
+            ? { x: synthRh.x * 0.72 + predRh.x * 0.28, y: synthRh.y * 0.72 + predRh.y * 0.28 }
+            : synthRh;
+        } else {
+          rawRhPx = { x: rh.x * width, y: rh.y * height };
+          const synthLh = { x: rawRhPx.x + interVec.x, y: rawRhPx.y + interVec.y };
+          const predLh = { x: lh.x * width, y: lh.y * height };
+          const predOk = Math.hypot(predLh.x - synthLh.x, predLh.y - synthLh.y) < Math.hypot(interVec.x, interVec.y) * 1.1;
+          rawLhPx = predOk
+            ? { x: synthLh.x * 0.72 + predLh.x * 0.28, y: synthLh.y * 0.72 + predLh.y * 0.28 }
+            : synthLh;
+        }
+        trackingQuality = 'LOCKED';
+      } else if (shouldersVisible && rs && ls && shDistPx >= 24) {
+        // Tier 3: Seated / Laptop Desk Upper-Body Pelvis Synthesis
+        const shMid = { x: (rs.x + ls.x) * 0.5 * width, y: (rs.y + ls.y) * 0.5 * height };
+        const shMed = norm2((ls.x - rs.x) * width, (ls.y - rs.y) * height);
+        const c1 = { x: shMed.y, y: -shMed.x };
+        const c2 = { x: -shMed.y, y: shMed.x };
+        const upAxis = c1.y <= c2.y ? c1 : c2; // image upward (-Y)
+
+        const estPxPerM = Math.max(shDistPx / MODEL_SHOULDER_SPAN_M, width * 0.16);
+        const torsoDropPx = MODEL_TORSO_M * estPxPerM * 0.94;
+        const halfHipPx = MODEL_INTER_HIP_M * 0.5 * estPxPerM;
+
+        const synthMid = {
+          x: shMid.x - upAxis.x * torsoDropPx,
+          y: shMid.y - upAxis.y * torsoDropPx,
+        };
+        let sRh = { x: synthMid.x - shMed.x * halfHipPx, y: synthMid.y - shMed.y * halfHipPx };
+        let sLh = { x: synthMid.x + shMed.x * halfHipPx, y: synthMid.y + shMed.y * halfHipPx };
+
+        // Blend with BlazePose's low-visibility hip regression when anatomically below shoulders
+        if (rh && lh && rh.y > Math.max(rs.y, ls.y) + 0.14 && rh.y < 1.38 && lh.y < 1.38) {
+          sRh = { x: sRh.x * 0.55 + rh.x * width * 0.45, y: sRh.y * 0.55 + rh.y * height * 0.45 };
+          sLh = { x: sLh.x * 0.55 + lh.x * width * 0.45, y: sLh.y * 0.55 + lh.y * height * 0.45 };
+        }
+        rawRhPx = sRh;
+        rawLhPx = sLh;
+        trackingQuality = 'ESTIMATED';
       }
-      if (!femurPx && rk && (rk.visibility ?? 1) >= 0.25) {
-        femurPx = Math.hypot(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
-      }
-      uCranPx = rawCran;
 
-      const hipDistPx = Math.hypot(leftHipPx.x - hipCenterPx.x, leftHipPx.y - hipCenterPx.y);
-      const scaleEst = Math.max(
-        hipDistPx / MODEL_INTER_HIP_M,
-        torsoPx > 24 ? torsoPx / MODEL_TORSO_M : 0,
-        femurPx > 24 ? femurPx / MODEL_FEMUR_M : 0,
-        width * 0.14
-      );
-      pxPerMeter = this.fScale.filter(scaleEst, nowSec);
+      if (rawRhPx && rawLhPx) {
+        hipCenterPx = {
+          x: this.fHipX.filter(rawRhPx.x, nowSec),
+          y: this.fHipY.filter(rawRhPx.y, nowSec),
+        };
+        leftHipPx = {
+          x: this.fLHipX.filter(rawLhPx.x, nowSec),
+          y: this.fLHipY.filter(rawLhPx.y, nowSec),
+        };
 
-      const hipVecX = leftHipPx.x - hipCenterPx.x;
-      const hipVecY = leftHipPx.y - hipCenterPx.y;
-      const orthoX = hipVecX - (hipVecX * uCranPx.x + hipVecY * uCranPx.y) * uCranPx.x;
-      const orthoY = hipVecY - (hipVecX * uCranPx.x + hipVecY * uCranPx.y) * uCranPx.y;
-      const orthoLen = Math.hypot(orthoX, orthoY);
+        const rkCand = lm[POSE_IDX.R_KNEE];
+        const lkCand = lm[POSE_IDX.L_KNEE];
+        const rk = (rkCand && lkCand && rh && Math.abs(lkCand.x - rh.x) < Math.abs(rkCand.x - rh.x)) ? lkCand : rkCand;
 
-      if (orthoLen > 10) {
-        uMedPx = { x: orthoX / orthoLen, y: orthoY / orthoLen };
+        let rawCran: PointXY = { x: 0, y: -1 };
+        let torsoPx = 0;
+        let femurPx = 0;
+
+        if (shouldersVisible && ls && rs) {
+          const shMidX = (ls.x + rs.x) * 0.5 * width;
+          const shMidY = (ls.y + rs.y) * 0.5 * height;
+          const hipMidX = (hipCenterPx.x + leftHipPx.x) * 0.5;
+          const hipMidY = (hipCenterPx.y + leftHipPx.y) * 0.5;
+          torsoPx = Math.hypot(shMidX - hipMidX, shMidY - hipMidY);
+          if (torsoPx > 20) rawCran = norm2(shMidX - hipMidX, shMidY - hipMidY);
+        } else if (rk && (rk.visibility ?? 1) >= 0.20) {
+          femurPx = Math.hypot(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
+          if (femurPx > 20) rawCran = norm2(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
+        }
+        if (!femurPx && rk && (rk.visibility ?? 1) >= 0.20) {
+          femurPx = Math.hypot(hipCenterPx.x - rk.x * width, hipCenterPx.y - rk.y * height);
+        }
+        uCranPx = rawCran;
+
+        const hipDistPx = Math.hypot(leftHipPx.x - hipCenterPx.x, leftHipPx.y - hipCenterPx.y);
+        const scaleEst = Math.max(
+          hipDistPx / MODEL_INTER_HIP_M,
+          shDistPx > 22 ? shDistPx / MODEL_SHOULDER_SPAN_M : 0,
+          torsoPx > 24 ? torsoPx / MODEL_TORSO_M : 0,
+          femurPx > 24 ? femurPx / MODEL_FEMUR_M : 0,
+          width * 0.14
+        );
+        pxPerMeter = this.fScale.filter(scaleEst, nowSec);
+
+        const hipVecX = leftHipPx.x - hipCenterPx.x;
+        const hipVecY = leftHipPx.y - hipCenterPx.y;
+        const orthoX = hipVecX - (hipVecX * uCranPx.x + hipVecY * uCranPx.y) * uCranPx.x;
+        const orthoY = hipVecY - (hipVecX * uCranPx.x + hipVecY * uCranPx.y) * uCranPx.y;
+        const orthoLen = Math.hypot(orthoX, orthoY);
+
+        if (orthoLen > 10) {
+          uMedPx = { x: orthoX / orthoLen, y: orthoY / orthoLen };
+        } else {
+          uMedPx = { x: -uCranPx.y, y: uCranPx.x };
+        }
+
+        const parity = this.flipLR ? -1 : 1;
+        const dxNorm = clamp((parity * (leftHipPx.x - hipCenterPx.x)) / (MODEL_INTER_HIP_M * pxPerMeter), -1, 1);
+        const wRhZ = worldLm?.[POSE_IDX.R_HIP]?.z ?? rh?.z ?? 0;
+        const wLhZ = worldLm?.[POSE_IDX.L_HIP]?.z ?? lh?.z ?? 0;
+        const rightCloser = isGenuinePosterior ? (wRhZ <= wLhZ + 0.04) : (dxNorm < 0.85 ? (wRhZ <= wLhZ + 0.04) : true);
+        const rawSin = (rightCloser ? -1 : 1) * Math.sqrt(Math.max(0, 1 - dxNorm * dxNorm));
+        const fCos = this.fCosPhi.filter(dxNorm, nowSec);
+        const fSin = this.fSinPhi.filter(rawSin, nowSec);
+        phiRad = Math.atan2(fSin, fCos);
+
+        this.lastPelvis = {
+          hipCenterPx: { ...hipCenterPx },
+          leftHipPx: { ...leftHipPx },
+          uCranPx: { ...uCranPx },
+          uMedPx: { ...uMedPx },
+          pxPerMeter,
+          phiRad,
+          ts: nowSec,
+        };
+      } else if (this.lastPelvis && nowSec - this.lastPelvis.ts <= 2.5) {
+        // Tier 4a: Hold last locked pelvic frame across brief self-occlusion
+        hipCenterPx = this.lastPelvis.hipCenterPx;
+        leftHipPx = this.lastPelvis.leftHipPx;
+        uCranPx = this.lastPelvis.uCranPx;
+        uMedPx = this.lastPelvis.uMedPx;
+        pxPerMeter = this.lastPelvis.pxPerMeter;
+        phiRad = this.lastPelvis.phiRad;
+        trackingQuality = 'HELD';
       } else {
-        // Side profile fallback: perpendicular to uCranPx toward anterior face
-        uMedPx = { x: -uCranPx.y, y: uCranPx.x };
+        return null;
       }
-
-      const parity = this.flipLR ? -1 : 1;
-      const dxNorm = clamp((parity * (leftHipPx.x - hipCenterPx.x)) / (MODEL_INTER_HIP_M * pxPerMeter), -1, 1);
-      const wRhZ = worldLm?.[POSE_IDX.R_HIP]?.z ?? rh.z ?? 0;
-      const wLhZ = worldLm?.[POSE_IDX.L_HIP]?.z ?? lh.z ?? 0;
-      const rightCloser = isGenuinePosterior ? (wRhZ <= wLhZ + 0.04) : (dxNorm < 0.85 ? (wRhZ <= wLhZ + 0.04) : true);
-      const rawSin = (rightCloser ? -1 : 1) * Math.sqrt(Math.max(0, 1 - dxNorm * dxNorm));
-      const fCos = this.fCosPhi.filter(dxNorm, nowSec);
-      const fSin = this.fSinPhi.filter(rawSin, nowSec);
-      phiRad = Math.atan2(fSin, fCos);
+    } else if (this.lastPelvis && nowSec - this.lastPelvis.ts <= 2.5) {
+      // Tier 4b: Temporal Pelvis Hold across momentary MediaPipe frame dropouts (keeps ArUco tracking continuous!)
+      hipCenterPx = this.lastPelvis.hipCenterPx;
+      leftHipPx = this.lastPelvis.leftHipPx;
+      uCranPx = this.lastPelvis.uCranPx;
+      uMedPx = this.lastPelvis.uMedPx;
+      pxPerMeter = this.lastPelvis.pxPerMeter;
+      phiRad = this.lastPelvis.phiRad;
+      trackingQuality = 'HELD';
+    } else {
+      return null;
     }
 
     const phiViewDeg = THREE.MathUtils.radToDeg(phiRad);
@@ -449,10 +595,10 @@ export class BodyHipMapper {
       let bestDist = Infinity;
       for (const [iw, ip, ii, it] of candidates) {
         const w = lm[iw];
-        if (!w || (w.visibility ?? 1) < 0.2) continue;
-        const idx = (lm[ii] && (lm[ii].visibility ?? 1) >= 0.18) ? lm[ii] : w;
-        const pnk = (lm[ip] && (lm[ip].visibility ?? 1) >= 0.18) ? lm[ip] : w;
-        const thm = (lm[it] && (lm[it].visibility ?? 1) >= 0.18) ? lm[it] : idx;
+        if (!w || (w.visibility ?? 1) < 0.14) continue;
+        const idx = (lm[ii] && (lm[ii].visibility ?? 1) >= 0.12) ? lm[ii] : w;
+        const pnk = (lm[ip] && (lm[ip].visibility ?? 1) >= 0.12) ? lm[ip] : w;
+        const thm = (lm[it] && (lm[it].visibility ?? 1) >= 0.12) ? lm[it] : idx;
 
         const wx = w.x * width, wy = w.y * height;
         const gx = (idx.x * 0.40 + pnk.x * 0.35 + thm.x * 0.25) * width;
@@ -479,7 +625,7 @@ export class BodyHipMapper {
       probeSource = 'aruco';
       if (bestHandGrasp) {
         const off = { x: arucoTip.x - bestHandGrasp.x, y: arucoTip.y - bestHandGrasp.y };
-        if (Math.hypot(off.x, off.y) < 120) {
+        if (Math.hypot(off.x, off.y) < 150) {
           this.learnedHandOffset = this.learnedHandOffset
             ? {
                 x: this.learnedHandOffset.x * 0.8 + off.x * 0.2,
@@ -513,6 +659,7 @@ export class BodyHipMapper {
     return {
       valid: true,
       calibratedLap: this.lapCal !== null,
+      trackingQuality,
       aspect,
       phiViewDeg,
       pxPerMeter,
@@ -625,10 +772,10 @@ export function drawBodyAROverlay(
     y: p.y * sy,
   });
 
-  // Draw ArUco marker boxes if visible
+  // Draw ArUco marker boxes + crisp ID tags if visible
   for (const m of markers) {
     ctx.strokeStyle = '#3ef095';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     const c0 = mapPt(m.corners[0]);
     ctx.moveTo(c0.x, c0.y);
@@ -638,6 +785,12 @@ export function drawBodyAROverlay(
     }
     ctx.closePath();
     ctx.stroke();
+    const mc = mapPt(m.center);
+    ctx.fillStyle = 'rgba(8, 22, 14, 0.85)';
+    ctx.fillRect(mc.x - 14, mc.y - 7, 28, 13);
+    ctx.font = '700 9px monospace';
+    ctx.fillStyle = '#3ef095';
+    ctx.fillText(`ID${m.id}✓`, mc.x - 11, mc.y + 3);
   }
 
   if (est?.valid) {
@@ -667,17 +820,19 @@ export function drawBodyAROverlay(
 
     // Anatomical Landmark Dots + Micro Labels
     const drawDot = (pt: PointXY, col: string, lbl?: string) => {
+      const cx = clamp(pt.x, 6, outW - 36);
+      const cy = clamp(pt.y, 28, outH - 8);
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
       ctx.fill();
       if (lbl) {
         ctx.font = '700 9px Inter, sans-serif';
         ctx.fillStyle = 'rgba(8, 12, 18, 0.78)';
         const tw = ctx.measureText(lbl).width + 6;
-        ctx.fillRect(pt.x + 5, pt.y - 7, tw, 13);
+        ctx.fillRect(cx + 5, cy - 7, tw, 13);
         ctx.fillStyle = col;
-        ctx.fillText(lbl, pt.x + 8, pt.y + 3);
+        ctx.fillText(lbl, cx + 8, cy + 3);
       }
     };
     drawDot(rh, '#49b6ff', 'R.Hip');
@@ -712,6 +867,19 @@ export function drawBodyAROverlay(
       ctx.arc(tip.x, tip.y, 3, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (!markers.length && !lapPrompt) {
+    // Subtle torso/pelvis framing guide when searching
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(130, 175, 220, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(outW * 0.22, outH * 0.16, outW * 0.56, outH * 0.74);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(10, 15, 22, 0.76)';
+    ctx.fillRect(14, outH - 27, outW - 28, 19);
+    ctx.fillStyle = '#b9d4ee';
+    ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+    ctx.fillText('Show shoulders or waist (~65 cm) · or click 📍 Calibrate Lap', 20, outH - 14);
   }
 
   // First click point during Lap Calibration
@@ -724,13 +892,28 @@ export function drawBodyAROverlay(
     ctx.stroke();
   }
 
-  // Top badge: Aspect + Detected Zone
-  ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
+  // Top badge: Aspect + Fiducial status + Detected Zone
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.82)';
   ctx.fillRect(6, 6, outW - 12, 20);
   ctx.font = '700 10px Inter, system-ui, sans-serif';
-  ctx.fillStyle = est?.aspect === 'POSTERIOR' ? '#ffd84a' : '#49b6ff';
-  const badgeHead = est?.valid ? `${est.aspect}${est.calibratedLap ? ' · LAP CAL' : ''}` : 'NO BODY DETECTED';
-  ctx.fillText(badgeHead, 12, 19);
+  const mkSuffix = markers.length ? ` · QR ${markers.length}/2✓` : '';
+  if (est?.valid) {
+    const qualSuffix = est.calibratedLap
+      ? ' · LAP'
+      : est.trackingQuality === 'ESTIMATED'
+        ? ' · TORSO'
+        : est.trackingQuality === 'HELD'
+          ? ' · HOLD'
+          : '';
+    ctx.fillStyle = est.aspect === 'POSTERIOR' ? '#ffd84a' : '#49b6ff';
+    ctx.fillText(`${est.aspect}${qualSuffix}${mkSuffix}`, 12, 19);
+  } else if (markers.length) {
+    ctx.fillStyle = '#3ef095';
+    ctx.fillText(`OPTICAL PROBE ${markers.length}/2✓`, 12, 19);
+  } else {
+    ctx.fillStyle = '#9db2c6';
+    ctx.fillText('SEARCHING BODY / PROBE…', 12, 19);
+  }
   if (target?.zone) {
     ctx.fillStyle = '#e7eef6';
     ctx.textAlign = 'right';

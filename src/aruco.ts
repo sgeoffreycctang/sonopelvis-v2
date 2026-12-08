@@ -109,53 +109,53 @@ export function drawMarkerCanvas(ctx: CanvasRenderingContext2D, id: MarkerId, x:
 }
 
 /**
- * Render a single rigid 10x20 Dual-Marker SVG locking ID 0 at y=1.5..7.5 (center 4.5)
- * and ID 1 at y=12.5..18.5 (center 15.5), guaranteeing exact baseline/size = 11/6 across any screen size.
+ * Render a single rigid 8.4x19.4 Dual-Marker SVG locking ID 0 at y=1.2..7.2 (center 4.2)
+ * and ID 1 at y=12.2..18.2 (center 15.2), guaranteeing exact baseline/size = 11/6 across any screen size
+ * while minimizing excess white glare area around the 1.2-cell quiet zone.
  */
 export function renderDualMarkerCardSVG(): string {
   const parts: string[] = [
-    `<rect width="10" height="20" fill="#ffffff"/>`,
-    `<rect x="2" y="1.5" width="6" height="6" fill="#000000"/>`,
-    `<rect x="2" y="12.5" width="6" height="6" fill="#000000"/>`,
+    `<rect width="8.4" height="19.4" rx="0.35" fill="#ffffff"/>`,
+    `<rect x="1.2" y="1.2" width="6" height="6" fill="#000000"/>`,
+    `<rect x="1.2" y="12.2" width="6" height="6" fill="#000000"/>`,
   ];
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
       if (MARKER_PATTERNS[0][r * 4 + c] === 0) {
-        parts.push(`<rect x="${3 + c}" y="${2.5 + r}" width="1" height="1" fill="#ffffff"/>`);
+        parts.push(`<rect x="${2.2 + c}" y="${2.2 + r}" width="1" height="1" fill="#ffffff"/>`);
       }
       if (MARKER_PATTERNS[1][r * 4 + c] === 0) {
-        parts.push(`<rect x="${3 + c}" y="${13.5 + r}" width="1" height="1" fill="#ffffff"/>`);
+        parts.push(`<rect x="${2.2 + c}" y="${13.2 + r}" width="1" height="1" fill="#ffffff"/>`);
       }
     }
   }
-  return `<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20" shape-rendering="crispEdges">${parts.join('')}</svg>`;
+  return `<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8.4 19.4" shape-rendering="crispEdges">${parts.join('')}</svg>`;
 }
 
-/** Draw the exact rigid 10x20 Dual-Marker card centered at (centerX, centerY) with width `cardWidthPx`. */
+/** Draw the exact rigid 8.4x19.4 Dual-Marker card centered at (centerX, centerY) with width `cardWidthPx`. */
 export function drawDualMarkerCardCanvas(
   ctx: CanvasRenderingContext2D,
   centerX: number,
   centerY: number,
   cardWidthPx: number
 ): void {
-  const cardHeightPx = cardWidthPx * 2;
-  const u = cardWidthPx / 10;
+  const u = cardWidthPx / 8.4;
+  const cardHeightPx = u * 19.4;
   const x0 = centerX - cardWidthPx * 0.5;
   const y0 = centerY - cardHeightPx * 0.5;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(x0, y0, cardWidthPx, cardHeightPx);
-  drawMarkerCanvas(ctx, 0, x0 + 2 * u, y0 + 1.5 * u, 6 * u);
-  drawMarkerCanvas(ctx, 1, x0 + 2 * u, y0 + 12.5 * u, 6 * u);
+  drawMarkerCanvas(ctx, 0, x0 + 1.2 * u, y0 + 1.2 * u, 6 * u);
+  drawMarkerCanvas(ctx, 1, x0 + 1.2 * u, y0 + 12.2 * u, 6 * u);
 }
 
 /* ---------------------------------------------------------- Adaptive Threshold */
 
-function computeAdaptiveBinary(
+function computeIntegralImage(
   luma: Uint8Array,
   w: number,
   h: number,
-  sat: Uint32Array,
-  bin: Uint8Array
+  sat: Uint32Array
 ): void {
   const w1 = w + 1;
   sat.fill(0, 0, w1);
@@ -170,10 +170,18 @@ function computeAdaptiveBinary(
       sat[satRow + x + 1] = satPrev + x + 1 < sat.length ? sat[satPrev + x + 1] + rowSum : rowSum;
     }
   }
+}
 
-  const rad = Math.max(9, Math.min(28, Math.round(Math.min(w, h) / 20)));
-  const cBias = Math.min(w, h) > 200 ? 6 : 4;
-
+function thresholdFromIntegral(
+  luma: Uint8Array,
+  w: number,
+  h: number,
+  sat: Uint32Array,
+  bin: Uint8Array,
+  rad: number,
+  cBias: number
+): void {
+  const w1 = w + 1;
   for (let y = 0; y < h; y++) {
     const y0 = y - rad < 0 ? 0 : y - rad;
     const y1 = y + rad + 1 > h ? h : y + rad + 1;
@@ -248,7 +256,7 @@ function traceOuterContours(bin: Uint8Array, w: number, h: number): Point2D[][] 
       }
 
       const bw = maxX - minX, bh = maxY - minY;
-      if (pts.length < 48 || bw < 14 || bh < 14) continue;
+      if (pts.length < 24 || bw < 7 || bh < 7) continue;
       if (bw > w * 0.96 && bh > h * 0.96) continue;
 
       // Signed area > 0 means clockwise outer boundary of a dark component (reject CCW white holes)
@@ -258,7 +266,7 @@ function traceOuterContours(bin: Uint8Array, w: number, h: number): Point2D[][] 
         const c = pts[(i + 1) % pts.length];
         area2 += a.x * c.y - c.x * a.y;
       }
-      if (area2 > 450) {
+      if (area2 > 96) {
         contours.push(pts);
       }
     }
@@ -305,7 +313,7 @@ function fitLineAndIntersect(
     const i0 = indices[e];
     const i1 = indices[(e + 1) % 4];
     const segLen = (i1 - i0 + n) % n;
-    if (segLen < 4) return null;
+    if (segLen < 3) return null;
     const trim = Math.max(1, Math.floor(segLen * 0.14));
     let sx = 0, sy = 0, count = 0;
     for (let k = trim; k <= segLen - trim; k++) {
@@ -392,7 +400,7 @@ function contourToQuad(pts: Point2D[]): [Point2D, Point2D, Point2D, Point2D] | n
   const splitIdx = (iB - iA + n) % n;
 
   let chosen: number[] | null = null;
-  for (const mul of [0.032, 0.045, 0.024, 0.060]) {
+  for (const mul of [0.032, 0.045, 0.024, 0.060, 0.078, 0.095]) {
     const eps = perim * mul;
     const idxs: number[] = [0];
     rdpOpen(rotated, 0, splitIdx, eps, idxs);
@@ -414,7 +422,7 @@ function contourToQuad(pts: Point2D[]): [Point2D, Point2D, Point2D, Point2D] | n
   const quad = fitLineAndIntersect(pts, origIdxs);
   if (!quad) return null;
 
-  // Validate convexity, clockwise winding, and side lengths
+  // Validate convexity, clockwise winding, and side lengths (down to 7x7 px at 1.2-1.8m distance)
   let area2 = 0;
   let minSide = Infinity, maxSide = 0;
   for (let i = 0; i < 4; i++) {
@@ -426,7 +434,7 @@ function contourToQuad(pts: Point2D[]): [Point2D, Point2D, Point2D, Point2D] | n
     if (s > maxSide) maxSide = s;
     area2 += a.x * b.y - b.x * a.y;
   }
-  if (minSide < 12 || maxSide > minSide * 5.0 || area2 * 0.5 < 225) return null;
+  if (minSide < 6.5 || maxSide > minSide * 5.8 || area2 * 0.5 < 48) return null;
   return quad;
 }
 
@@ -580,8 +588,6 @@ function computeHomography(src: Point2D[], dst: Point2D[]): number[] | null {
   for (let r = 0; r < 9; r++) h[r] = V[r * 9 + bestCol];
 
   // Un-normalize: H = Td^-1 * H_norm * Ts
-  // Td^-1 = [1/sd, 0, mdx; 0, 1/sd, mdy; 0, 0, 1]
-  // Ts    = [ss, 0, -ss*msx; 0, ss, -ss*msy; 0, 0, 1]
   const iSd = 1 / sd;
   const T = [
     iSd * h[0] + mdx * h[6], iSd * h[1] + mdx * h[7], iSd * h[2] + mdx * h[8],
@@ -642,7 +648,8 @@ function decodeMarkerQuad(
   if (!H) return null;
 
   const cells = new Float32Array(36);
-  const sub = [0.28, 0.50, 0.72];
+  // Tighter cell-core subsampling resists white OLED/LCD screen blooming across cell borders
+  const sub = [0.38, 0.50, 0.62];
 
   for (let r = 0; r < 6; r++) {
     for (let c = 0; c < 6; c++) {
@@ -666,7 +673,7 @@ function decodeMarkerQuad(
   // Otsu threshold across all 36 cells
   const sorted = Float32Array.from(cells).sort();
   const minV = sorted[0], maxV = sorted[35];
-  if (maxV - minV < 20) return null;
+  if (maxV - minV < 13) return null;
 
   let bestThresh = 0.5 * (minV + maxV);
   let bestVar = -1;
@@ -695,44 +702,33 @@ function decodeMarkerQuad(
       }
     }
   }
-  if (darkBorder < 18) return null;
+  if (darkBorder < 17) return null;
 
-  // Read inner 4x4 bit matrix (1 = dark/black, 0 = bright/white)
+  // Read inner 4x4 bit matrix (1 = dark/black, 0 = bright/white; true markers have weight 8)
   const bits = new Array<number>(16);
+  let innerDark = 0;
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
-      bits[r * 4 + c] = cells[(r + 1) * 6 + (c + 1)] < bestThresh ? 1 : 0;
+      const bit = cells[(r + 1) * 6 + (c + 1)] < bestThresh ? 1 : 0;
+      bits[r * 4 + c] = bit;
+      innerDark += bit;
     }
   }
+  if (innerDark < 5 || innerDark > 11) return null;
 
+  const maxHamming = darkBorder >= 18 ? 2 : 1;
   let bestEntry: { id: MarkerId; rot: number; hamming: number } | null = null;
   for (const cand of ROTATED_DICTIONARY) {
     let dist = 0;
     for (let i = 0; i < 16; i++) {
       if (bits[i] !== cand.bits[i]) dist++;
     }
-    if (dist <= 1 && (!bestEntry || dist < bestEntry.hamming)) {
+    if (dist <= maxHamming && (!bestEntry || dist < bestEntry.hamming)) {
       bestEntry = { id: cand.id, rot: cand.rot, hamming: dist };
     }
   }
   if (!bestEntry) return null;
 
-  // Align quad corners so canonical [TL, TR, BR, BL] of the unrotated marker sits at indices [0..3].
-  // Because `ROTATED_DICTIONARY` stores patterns rotated CW by `rot`:
-  // if `rot == 1` (observed top-left corresponds to canonical BL, i.e. shifted by -1 or +3),
-  // wait: let's verify: pat_rot[0,0] = pat[3,0] = canonical BL!
-  // So observed corner 0 (where sampled u=0,v=0 is) IS canonical corner `(4 - rot) % 4`?
-  // Wait: let's check both ways!
-  // Canonical corners: 0=(0,0)=TL(r0c0), 1=(1,0)=TR(r0c3), 2=(1,1)=BR(r3c3), 3=(0,1)=BL(r3c0).
-  // Suppose canonical marker is rotated +90 deg CW (rot=1) in the image:
-  // In the image (at observed uv (0,0)), we sample canonical BL (r=3,c=0), which matches pat_rot[0,0]!
-  // Wait: then canonical TL (r=0,c=0) is at observed pat_rot[0,3] = observed TR (quad[1])!
-  // Check: at rot=1:
-  //   canonical TL (r=0,c=0) sits at sr=0,sc=0 -> rotatePattern(1): new[r][c]=old[3-c][r] -> new[0][3] = old[0][0]! Yes, quad[1]!
-  //   canonical TR (r=0,c=3) -> new[3][3] = old[0][3]! Yes, quad[2]!
-  //   canonical BR (r=3,c=3) -> new[3][0] = old[3][3]! Yes, quad[3]!
-  //   canonical BL (r=3,c=0) -> new[0][0] = old[3][0]! Yes, quad[0]!
-  // Therefore canonical `[TL, TR, BR, BL]` = `[quad[(0 + rot)%4], quad[(1 + rot)%4], quad[(2 + rot)%4], quad[(3 + rot)%4]]`!
   const sh = bestEntry.rot;
   const canonical: [Point2D, Point2D, Point2D, Point2D] = [
     quad[(0 + sh) % 4],
@@ -781,20 +777,35 @@ export function detectMarkers(img: ImageData): DetectedMarker[] {
     scratchLuma[i] = (77 * data[j] + 150 * data[j + 1] + 29 * data[j + 2]) >> 8;
   }
 
-  computeAdaptiveBinary(scratchLuma, w, h, scratchSat, scratchBin);
-  const contours = traceOuterContours(scratchBin, w, h);
+  computeIntegralImage(scratchLuma, w, h, scratchSat);
 
   const byId = new Map<MarkerId, DetectedMarker>();
-  for (const pts of contours) {
-    const quad = contourToQuad(pts);
-    if (!quad) continue;
-    const det = decodeMarkerQuad(scratchLuma, w, h, quad);
-    if (!det) continue;
-    const prev = byId.get(det.id);
-    if (!prev || det.hamming < prev.hamming || (det.hamming === prev.hamming && det.area > prev.area)) {
-      byId.set(det.id, det);
+  const minDim = Math.min(w, h);
+  const passes: [number, number][] = [
+    // Pass 1: Balanced adaptive threshold
+    [Math.max(8, Math.min(26, Math.round(minDim / 22))), minDim > 200 ? 5 : 3],
+    // Pass 2: Wide-window anti-bloom pass (recovers thin bloomed borders on bright phone displays)
+    [Math.max(14, Math.min(34, Math.round(minDim / 14))), 2],
+    // Pass 3: Tight-window anti-glare pass (recovers markers across diagonal specular screen glare)
+    [6, 11],
+  ];
+
+  for (const [rad, cBias] of passes) {
+    thresholdFromIntegral(scratchLuma, w, h, scratchSat, scratchBin, rad, cBias);
+    const contours = traceOuterContours(scratchBin, w, h);
+    for (const pts of contours) {
+      const quad = contourToQuad(pts);
+      if (!quad) continue;
+      const det = decodeMarkerQuad(scratchLuma, w, h, quad);
+      if (!det) continue;
+      const prev = byId.get(det.id);
+      if (!prev || det.hamming < prev.hamming || (det.hamming === prev.hamming && det.area > prev.area)) {
+        byId.set(det.id, det);
+      }
     }
+    if (byId.size >= 2) break;
   }
+
   return Array.from(byId.values()).sort((a, b) => a.id - b.id);
 }
 

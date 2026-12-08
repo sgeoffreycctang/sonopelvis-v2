@@ -54,6 +54,9 @@ export interface TrackerCallbacks {
   onBodyAspectChanged?: (aspect: BodyAspect, pos: [number, number, number], target: [number, number, number]) => void;
 }
 
+const CAP_W = 640;
+const CAP_H = 480;
+
 declare global {
   interface Window {
     Peer?: any;
@@ -63,12 +66,15 @@ declare global {
       triggerTare: () => void;
       setGrip: (g: GripMode) => void;
       setFreeze: (f: boolean) => void;
+      setLocked?: (locked: boolean) => void;
       getState: () => {
         room: string;
         grip: GripMode;
         clutch: boolean;
         tareSeq: number;
         freeze: boolean;
+        locked?: boolean;
+        wakeLocked?: boolean;
         seq: number;
         q: [number, number, number, number];
       };
@@ -119,46 +125,102 @@ export function bootControllerUI(): void {
   const room = getRoomCode();
   const hostPeerId = getQueryParam('peer');
   document.body.className = 'controller-mode';
-  document.title = `SonoPelvis Probe · ${room}`;
+  document.title = `SonoPelvis USG Probe · ${room}`;
 
   document.body.innerHTML = `
     <div id="ctrlShell" class="ctrl-shell body-grip">
-      <aside class="ctrl-lateral" aria-label="Lateral probe orientation edge">
-        <span>LATERAL ●</span>
-      </aside>
-      <div class="ctrl-main">
-        <section class="ctrl-markers" aria-label="Optical tracking targets">
-          ${renderDualMarkerCardSVG()}
-        </section>
-        <section class="ctrl-deck">
-          <div class="ctrl-mid-strip">
-            <span class="ctrl-room">ROOM <b>${room}</b></span>
+      <header class="ctrl-collar">
+        <div class="ctrl-cable-neck" aria-hidden="true">
+          <span>▲ CABLE END</span>
+          <span class="ctrl-cable-ribs"></span>
+          <span>C5-2 SMART USG</span>
+        </div>
+        <div class="ctrl-collar-row">
+          <span class="ctrl-probe-title">🩺 USG Probe</span>
+          <div class="ctrl-collar-pills">
+            <button id="ctrlAwakeBtn" type="button" class="ctrl-awake-pill">☀ Awake</button>
             <span id="ctrlLinkBadge" class="ctrl-pill">Link: Checking…</span>
-            <span id="ctrlImuReadout" class="ctrl-angles">IMU idle</span>
+            <button id="ctrlTopLockBtn" type="button" class="ctrl-top-lock" title="Lock touch">🔒</button>
           </div>
-          <div class="ctrl-btn-row">
-            <button id="ctrlGyroBtn" class="ctrl-btn acc">🧭 Enable Gyro</button>
-            <button id="ctrlGripBtn" class="ctrl-btn">🩺 Body Probe</button>
-            <button id="ctrlFreezeBtn" class="ctrl-btn">❄ Freeze</button>
+        </div>
+      </header>
+
+      <div class="ctrl-body-wrap">
+        <aside class="ctrl-lateral" aria-label="Lateral probe orientation marker ridge">
+          <span class="ctrl-marker-led"></span>
+          <span class="ctrl-marker-txt">● MARKER · LATERAL</span>
+          <span class="ctrl-marker-bump"></span>
+        </aside>
+
+        <div class="ctrl-main">
+          <div class="ctrl-orient-strip">
+            <span class="med-lbl">◀ MEDIAL</span>
+            <span class="lat-lbl">NOTCH = LATERAL ● ▶</span>
           </div>
-          <div class="ctrl-thumb-row">
-            <button id="ctrlTareBtn" class="ctrl-big tare">
-              <b>🎯 TARE (Zero)</b>
-              <small>Set current pose as neutral</small>
-            </button>
-            <button id="ctrlClutchBtn" class="ctrl-big clutch">
-              <b>✋ HOLD CLUTCH</b>
-              <small>Reposition hand freely</small>
-            </button>
-          </div>
-          <div id="ctrlBodyBanner" class="ctrl-body-banner">⬇ PRESS BOTTOM EDGE INTO RIGHT HIP · SCREEN UP</div>
-        </section>
+          <section class="ctrl-markers" aria-label="Optical tracking targets">
+            <div class="ctrl-beacon-card">
+              ${renderDualMarkerCardSVG()}
+            </div>
+          </section>
+          <section class="ctrl-deck">
+            <div class="ctrl-mid-strip">
+              <span class="ctrl-room">ROOM <b>${room}</b></span>
+              <span id="ctrlImuReadout" class="ctrl-angles">IMU Ready</span>
+            </div>
+            <div class="ctrl-thumb-row">
+              <button id="ctrlTareBtn" type="button" class="ctrl-big tare">
+                <b>🎯 TARE</b>
+                <small>Zero neutral</small>
+              </button>
+              <button id="ctrlClutchBtn" type="button" class="ctrl-big clutch">
+                <b>✋ CLUTCH</b>
+                <small>Hold to move</small>
+              </button>
+              <button id="ctrlLockBtn" type="button" class="ctrl-big lock-key">
+                <b>🔒 LOCK</b>
+                <small>Touch shield</small>
+              </button>
+            </div>
+            <div class="ctrl-btn-row">
+              <button id="ctrlGyroBtn" type="button" class="ctrl-btn acc">🧭 Gyro</button>
+              <button id="ctrlGripBtn" type="button" class="ctrl-btn">🩺 Body</button>
+              <button id="ctrlFreezeBtn" type="button" class="ctrl-btn">❄ Freeze</button>
+            </div>
+          </section>
+        </div>
+
+        <aside class="ctrl-grip-ribs" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i>
+        </aside>
       </div>
+
+      <footer id="ctrlBodyBanner" class="ctrl-footprint">
+        <div class="ctrl-fp-title">▼ ACOUSTIC FOOTPRINT · PRESS THIS EDGE ONTO RIGHT HIP ▼</div>
+        <div class="ctrl-fp-sub">Screen Facing Up / Webcam · No Screen Timeout</div>
+      </footer>
     </div>
+
+    <div id="ctrlLockShield" class="ctrl-lock-shield" hidden>
+      <button id="ctrlUnlockHoldBtn" type="button" class="ctrl-unlock-pill">
+        <div id="ctrlUnlockFill" class="ctrl-unlock-fill"></div>
+        <span id="ctrlUnlockLabel">🔒 TOUCH LOCKED · Hold 1.2s to Unlock</span>
+      </button>
+      <div class="ctrl-lock-note">60 Hz Gyro + Optical Beacon Active · Accidental Touches Blocked</div>
+    </div>
+
+    <video id="ctrlNoSleepVid" playsinline muted loop style="position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;left:-10px;top:-10px"></video>
   `;
 
   const shellEl = document.getElementById('ctrlShell') as HTMLElement;
   const bodyBanner = document.getElementById('ctrlBodyBanner') as HTMLElement;
+  const awakeBtn = document.getElementById('ctrlAwakeBtn') as HTMLButtonElement;
+  const topLockBtn = document.getElementById('ctrlTopLockBtn') as HTMLButtonElement;
+  const lockBtn = document.getElementById('ctrlLockBtn') as HTMLButtonElement;
+  const lockShield = document.getElementById('ctrlLockShield') as HTMLElement;
+  const unlockHoldBtn = document.getElementById('ctrlUnlockHoldBtn') as HTMLButtonElement;
+  const unlockFill = document.getElementById('ctrlUnlockFill') as HTMLElement;
+  const unlockLabel = document.getElementById('ctrlUnlockLabel') as HTMLElement;
+  const noSleepVid = document.getElementById('ctrlNoSleepVid') as HTMLVideoElement;
   const gyroBtn = document.getElementById('ctrlGyroBtn') as HTMLButtonElement;
   const gripBtn = document.getElementById('ctrlGripBtn') as HTMLButtonElement;
   const freezeBtn = document.getElementById('ctrlFreezeBtn') as HTMLButtonElement;
@@ -170,27 +232,153 @@ export function bootControllerUI(): void {
   let grip: GripMode = 'body';
   let clutch = false;
   let freeze = false;
+  let touchLocked = false;
+  let wakeLocked = false;
+  let noSleepActive = false;
   let tareSeq = 0;
   let seq = 0;
   let lastPostMs = 0;
   let serverRelayAvailable = false;
   let gyroActive = false;
   let rtcConn: any = null;
-  const quat = new THREE.Quaternion(0, 0, 0, 1); // flat screen-up transverse on right hip
+  let peerInstance: any = null;
+  let connectingRtc = false;
+  const quat = new THREE.Quaternion(0, 0, 0, 1);
+
+  /* Wake-Lock + NoSleep silent stream */
+  let wakeSentinel: any = null;
+  let noSleepStarted = false;
+  const nsCanvas = document.createElement('canvas');
+  nsCanvas.width = 2;
+  nsCanvas.height = 2;
+  const nsCtx = nsCanvas.getContext('2d');
+
+  const updateAwakeUI = () => {
+    const on = wakeLocked || noSleepActive;
+    awakeBtn.classList.toggle('on', on);
+    awakeBtn.textContent = on ? '☀ Awake ✓' : '☀ Awake';
+  };
+
+  const requestWake = async () => {
+    if ('wakeLock' in navigator && (navigator as any).wakeLock?.request) {
+      try {
+        if (!wakeSentinel || wakeSentinel.released) {
+          wakeSentinel = await (navigator as any).wakeLock.request('screen');
+          wakeLocked = true;
+          wakeSentinel.addEventListener?.('release', () => {
+            wakeLocked = false;
+            updateAwakeUI();
+          });
+        } else {
+          wakeLocked = true;
+        }
+      } catch {}
+    }
+    updateAwakeUI();
+  };
+
+  const ensureNoSleep = () => {
+    if (!noSleepStarted && (nsCanvas as any).captureStream) {
+      try {
+        if (nsCtx) { nsCtx.fillStyle = '#fff'; nsCtx.fillRect(0, 0, 2, 2); }
+        noSleepVid.srcObject = (nsCanvas as any).captureStream(1);
+        noSleepStarted = true;
+      } catch {}
+    }
+    if (noSleepStarted && noSleepVid.paused) {
+      noSleepVid.play().then(() => { noSleepActive = true; updateAwakeUI(); }).catch(() => {});
+    }
+  };
+
+  const keepAwake = () => { void requestWake(); ensureNoSleep(); };
+  void requestWake();
+  document.addEventListener('pointerdown', keepAwake, { passive: true });
+  document.addEventListener('touchstart', keepAwake, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      if (!wakeSentinel || wakeSentinel.released) void requestWake();
+      if (noSleepStarted && noSleepVid.paused) ensureNoSleep();
+    }
+  }, 4000);
+  awakeBtn.onclick = () => {
+    keepAwake();
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+
+  /* Accidental-Touch Lock Shield (1.2s hold to unlock) */
+  const HOLD_MS = 1200;
+  let holdStart = 0;
+  let holdRaf = 0;
+
+  const cancelHold = () => {
+    if (holdRaf) { cancelAnimationFrame(holdRaf); holdRaf = 0; }
+    holdStart = 0;
+    unlockFill.style.width = '0%';
+    if (touchLocked) unlockLabel.textContent = '🔒 TOUCH LOCKED · Hold 1.2s to Unlock';
+  };
+
+  const setLocked = (locked: boolean) => {
+    touchLocked = locked;
+    shellEl.classList.toggle('is-locked', touchLocked);
+    lockShield.hidden = !touchLocked;
+    if (touchLocked) {
+      setClutchState(false);
+      unlockFill.style.width = '0%';
+      unlockLabel.textContent = '🔒 TOUCH LOCKED · Hold 1.2s to Unlock';
+    } else {
+      cancelHold();
+    }
+  };
+
+  const stepHold = () => {
+    if (!holdStart || !touchLocked) return;
+    const elapsed = performance.now() - holdStart;
+    unlockFill.style.width = `${Math.min(100, (elapsed / HOLD_MS) * 100).toFixed(1)}%`;
+    if (elapsed >= HOLD_MS) {
+      holdStart = 0;
+      holdRaf = 0;
+      setLocked(false);
+      return;
+    }
+    holdRaf = requestAnimationFrame(stepHold);
+  };
+
+  for (const evName of ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'click']) {
+    lockShield.addEventListener(evName, (e) => {
+      if (e.target === unlockHoldBtn || unlockHoldBtn.contains(e.target as Node)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, { passive: false });
+  }
+
+  unlockHoldBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { unlockHoldBtn.setPointerCapture?.(e.pointerId); } catch {}
+    holdStart = performance.now();
+    unlockLabel.textContent = '🔓 Unlocking… Keep Holding';
+    if (holdRaf) cancelAnimationFrame(holdRaf);
+    holdRaf = requestAnimationFrame(stepHold);
+  });
+  unlockHoldBtn.addEventListener('pointerup', (e) => { e.preventDefault(); e.stopPropagation(); cancelHold(); });
+  unlockHoldBtn.addEventListener('pointercancel', cancelHold);
+  lockBtn.onclick = () => setLocked(true);
+  topLockBtn.onclick = () => setLocked(true);
 
   const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sonopelvis-probe-' + room) : null;
 
   const updateLinkBadge = () => {
     const parts: string[] = [];
-    if (serverRelayAvailable) parts.push('LAN HTTPS');
-    if (rtcConn?.open) parts.push('WebRTC');
-    if (!parts.length && bc) parts.push('Local Tab');
-    linkBadge.textContent = 'Link: ' + (parts.join(' + ') || 'Offline');
+    if (serverRelayAvailable) parts.push('LAN ✓');
+    if (rtcConn?.open) parts.push('WebRTC ✓');
+    if (!parts.length && bc) parts.push('Local ✓');
+    linkBadge.textContent = parts.length ? `● ${parts.join('+')}` : 'Offline';
     linkBadge.classList.toggle('ok', serverRelayAvailable || !!rtcConn?.open);
   };
 
   const isPrivateHost = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*\.local)$/i.test(location.hostname);
-  if (location.protocol.startsWith('http') && isPrivateHost) {
+  if (location.protocol === 'https:' && isPrivateHost) {
     fetch('/api/info', { cache: 'no-store' })
       .then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
       .then((info) => {
@@ -203,23 +391,39 @@ export function bootControllerUI(): void {
   }
   updateLinkBadge();
 
-  if (hostPeerId) {
-    linkBadge.textContent = 'WebRTC: Connecting…';
+  const connectHostWebRtc = () => {
+    if (!hostPeerId || connectingRtc) return;
+    connectingRtc = true;
+    linkBadge.textContent = 'Linking…';
     loadPeerJS()
       .then((PeerCtor) => {
+        if (peerInstance) { try { peerInstance.destroy(); } catch {} }
         const peer = new PeerCtor();
+        peerInstance = peer;
         peer.on('open', () => {
           const conn = peer.connect(hostPeerId, { serialization: 'json', reliable: false });
           conn.on('open', () => {
+            connectingRtc = false;
             rtcConn = conn;
             updateLinkBadge();
             emitPacket(true);
           });
-          conn.on('close', () => { rtcConn = null; updateLinkBadge(); });
+          conn.on('close', () => { connectingRtc = false; rtcConn = null; updateLinkBadge(); });
+          conn.on('error', () => { connectingRtc = false; });
         });
+        peer.on('error', () => { connectingRtc = false; updateLinkBadge(); });
       })
-      .catch(() => { updateLinkBadge(); });
-  }
+      .catch(() => { connectingRtc = false; updateLinkBadge(); });
+  };
+  if (hostPeerId) connectHostWebRtc();
+
+  setInterval(() => {
+    if (rtcConn?.open) {
+      try { rtcConn.send({ type: 'ping', t: Date.now() }); } catch {}
+    } else if (hostPeerId && !connectingRtc) {
+      connectHostWebRtc();
+    }
+  }, 3000);
 
   let posting = false;
   const emitPacket = (force = false) => {
@@ -258,7 +462,7 @@ export function bootControllerUI(): void {
   const applyEulerOrientation = (alpha: number, beta: number, gamma: number) => {
     w3cEulerToQuaternion(alpha, beta, gamma, quat);
     gyroActive = true;
-    imuReadout.textContent = `α ${alpha.toFixed(0)}° β ${beta.toFixed(0)}° γ ${gamma.toFixed(0)}°`;
+    imuReadout.textContent = `ROT ${gamma.toFixed(0)}° · TILT ${beta.toFixed(0)}°`;
     emitPacket(false);
   };
 
@@ -268,6 +472,8 @@ export function bootControllerUI(): void {
   };
 
   const startGyro = async () => {
+    if (touchLocked) return;
+    keepAwake();
     try {
       const DOE = DeviceOrientationEvent as any;
       if (typeof DOE?.requestPermission === 'function') {
@@ -278,11 +484,8 @@ export function bootControllerUI(): void {
         }
       }
       window.addEventListener('deviceorientation', onDeviceOrientation);
-      gyroBtn.textContent = '✅ Gyro Active';
+      gyroBtn.textContent = '✅ Gyro';
       gyroBtn.classList.add('active');
-      if ('wakeLock' in navigator) {
-        (navigator as any).wakeLock.request('screen').catch(() => {});
-      }
       emitPacket(true);
     } catch (err: any) {
       imuReadout.textContent = err?.message || 'Gyro unavailable (needs HTTPS)';
@@ -290,25 +493,26 @@ export function bootControllerUI(): void {
   };
 
   gyroBtn.onclick = () => { void startGyro(); };
-  // Auto-attach on browsers that do not require explicit gesture (Android Chrome / Desktop)
   if (typeof (DeviceOrientationEvent as any)?.requestPermission !== 'function') {
     window.addEventListener('deviceorientation', onDeviceOrientation);
   }
 
   const applyGripUI = (g: GripMode) => {
     grip = g;
-    gripBtn.textContent = g === 'body' ? '🩺 Body Probe' : g === 'standing' ? '🧍 Desk Stand' : '📱 Desk Flat';
+    gripBtn.textContent = g === 'body' ? '🩺 Body' : g === 'standing' ? '🧍 Stand' : '📱 Flat';
     shellEl.classList.toggle('body-grip', g === 'body');
-    bodyBanner.hidden = g !== 'body';
+    bodyBanner.hidden = false;
   };
 
   gripBtn.onclick = () => {
+    if (touchLocked) return;
     const next: GripMode = grip === 'body' ? 'standing' : grip === 'standing' ? 'flat' : 'body';
     applyGripUI(next);
     emitPacket(true);
   };
 
   freezeBtn.onclick = () => {
+    if (touchLocked) return;
     freeze = !freeze;
     freezeBtn.classList.toggle('active', freeze);
     freezeBtn.textContent = freeze ? '❄ Frozen' : '❄ Freeze';
@@ -316,6 +520,7 @@ export function bootControllerUI(): void {
   };
 
   tareBtn.onclick = () => {
+    if (touchLocked) return;
     tareSeq++;
     tareBtn.classList.add('flash');
     setTimeout(() => tareBtn.classList.remove('flash'), 180);
@@ -329,29 +534,46 @@ export function bootControllerUI(): void {
     emitPacket(true);
   };
 
-  clutchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); clutchBtn.setPointerCapture?.(e.pointerId); setClutchState(true); });
+  clutchBtn.addEventListener('pointerdown', (e) => {
+    if (touchLocked) return;
+    e.preventDefault();
+    clutchBtn.setPointerCapture?.(e.pointerId);
+    setClutchState(true);
+  });
   clutchBtn.addEventListener('pointerup', (e) => { e.preventDefault(); setClutchState(false); });
   clutchBtn.addEventListener('pointercancel', () => setClutchState(false));
   clutchBtn.addEventListener('lostpointercapture', () => setClutchState(false));
 
-  // Keepalive heartbeat so host shows connection even when phone sits stationary
-  setInterval(() => { if (gyroActive || serverRelayAvailable) emitPacket(true); }, 500);
+  setInterval(() => { if (gyroActive || serverRelayAvailable || rtcConn?.open) emitPacket(true); }, 500);
 
   window.__SP_CTRL = {
     setOrientation: (a, b, g) => applyEulerOrientation(a, b, g),
-    setClutch: (held) => setClutchState(held),
+    setClutch: (held) => { if (!touchLocked) setClutchState(held); },
     triggerTare: () => { tareBtn.click(); },
     setGrip: (g) => {
+      if (touchLocked) return;
       applyGripUI(g);
       emitPacket(true);
     },
     setFreeze: (f) => {
+      if (touchLocked) return;
       freeze = f;
       freezeBtn.classList.toggle('active', freeze);
       freezeBtn.textContent = freeze ? '❄ Frozen' : '❄ Freeze';
       emitPacket(true);
     },
-    getState: () => ({ room, grip, clutch, tareSeq, freeze, seq, q: [quat.x, quat.y, quat.z, quat.w] }),
+    setLocked: (locked) => setLocked(locked),
+    getState: () => ({
+      room,
+      grip,
+      clutch,
+      tareSeq,
+      freeze,
+      locked: touchLocked,
+      wakeLocked: wakeLocked || noSleepActive,
+      seq,
+      q: [quat.x, quat.y, quat.z, quat.w],
+    }),
   };
 }
 
@@ -372,6 +594,9 @@ export class HostPhoneTracker {
   private pCtx: CanvasRenderingContext2D;
   private captureCanvas: HTMLCanvasElement;
   private capCtx: CanvasRenderingContext2D;
+  private enhanceCanvas: HTMLCanvasElement;
+  private enhCtx: CanvasRenderingContext2D;
+  private poseMissStreak = 0;
 
   private btnMode!: HTMLButtonElement;
   private btnCam!: HTMLButtonElement;
@@ -389,6 +614,7 @@ export class HostPhoneTracker {
   private qrUrlEl!: HTMLElement;
   private openCtrlLink!: HTMLAnchorElement;
   private serverHintEl!: HTMLElement;
+  private qrZoomModal: HTMLElement | null = null;
 
   private openState = false;
   private tracking = false;
@@ -485,9 +711,14 @@ export class HostPhoneTracker {
     this.room = getRoomCode();
 
     this.captureCanvas = document.createElement('canvas');
-    this.captureCanvas.width = 480;
-    this.captureCanvas.height = 360;
+    this.captureCanvas.width = CAP_W;
+    this.captureCanvas.height = CAP_H;
     this.capCtx = this.captureCanvas.getContext('2d', { willReadFrequently: true })!;
+
+    this.enhanceCanvas = document.createElement('canvas');
+    this.enhanceCanvas.width = CAP_W;
+    this.enhanceCanvas.height = CAP_H;
+    this.enhCtx = this.enhanceCanvas.getContext('2d', { willReadFrequently: true })!;
 
     this.buildDrawer();
     this.video = this.drawer.querySelector('#ppVideo') as HTMLVideoElement;
@@ -576,8 +807,8 @@ export class HostPhoneTracker {
     const h = rect.height || this.preview.height;
     const nx = Math.max(0, Math.min(1, offsetX / w));
     const ny = Math.max(0, Math.min(1, offsetY / h));
-    const rawX = (this.scanMode === 'body' && this.mount === 'facing') ? (1 - nx) * 480 : nx * 480;
-    return { x: rawX, y: ny * 360 };
+    const rawX = (this.scanMode === 'body' && this.mount === 'facing') ? (1 - nx) * CAP_W : nx * CAP_W;
+    return { x: rawX, y: ny * CAP_H };
   }
 
   private updateModeUI(): void {
@@ -632,13 +863,18 @@ export class HostPhoneTracker {
         this.lapCalStep = 2;
         this.btnLapCal.textContent = 'Click Pubic Midline…';
       } else if (this.lapCalStep === 2 && this.lapClick1) {
-        this.bodyMapper.setLapCalibration(this.lapClick1, pt, 480, 360);
+        this.bodyMapper.setLapCalibration(this.lapClick1, pt, CAP_W, CAP_H);
         this.lapCalStep = 0;
         this.lapClick1 = null;
         this.btnLapCal.textContent = '✕ Clear Lap Cal';
         this.btnLapCal.classList.add('on');
         this.preview.style.cursor = '';
       }
+    });
+
+    this.qrContainer.addEventListener('click', () => {
+      if (this.qrContainer.classList.contains('is-setup')) return;
+      this.openQrZoomModal();
     });
 
     this.btnTare.onclick = () => this.tare();
@@ -671,6 +907,8 @@ export class HostPhoneTracker {
         this.setClutchState(true);
       } else if ((e.key === 't' || e.key === 'T') && (this.tracking || this.hasImu)) {
         this.tare();
+      } else if (e.key === 'Escape' && this.qrZoomModal && !this.qrZoomModal.hidden) {
+        this.qrZoomModal.hidden = true;
       }
     };
     this.keyUpFn = (e: KeyboardEvent) => {
@@ -682,11 +920,43 @@ export class HostPhoneTracker {
     window.addEventListener('keyup', this.keyUpFn);
   }
 
+  private openQrZoomModal(): void {
+    const url = this.getPairingUrl();
+    if (!this.qrZoomModal) {
+      const m = document.createElement('div');
+      m.id = 'ppQrZoomModal';
+      m.className = 'pp-qr-zoom-modal';
+      m.addEventListener('click', () => { m.hidden = true; });
+      document.body.appendChild(m);
+      this.qrZoomModal = m;
+    }
+    this.qrZoomModal.innerHTML = `
+      <div class="pp-qr-zoom-card" onclick="event.stopPropagation()">
+        <div class="pp-qr-zoom-head">
+          <b>📱 Scan to Pair USG Phone Probe</b>
+          <span class="pp-room">ROOM ${this.room}</span>
+        </div>
+        <div class="pp-qr-zoom-svg">${renderQRCodeSVG(url, 300)}</div>
+        <p class="pp-qr-zoom-tip">Scan with your phone's Camera app or tap <b>📷 Scan Laptop QR</b> inside the Phone Probe · Or enter Room Code <b>${this.room}</b></p>
+        <button id="ppQrZoomClose" type="button" class="chip on">✕ Close Enlarged QR</button>
+      </div>
+    `;
+    const closeBtn = this.qrZoomModal.querySelector('#ppQrZoomClose') as HTMLButtonElement | null;
+    if (closeBtn) closeBtn.onclick = () => { if (this.qrZoomModal) this.qrZoomModal.hidden = true; };
+    this.qrZoomModal.hidden = false;
+  }
+
   setScanMode(mode: ScanMode): void {
     const wasTracking = this.tracking;
     if (wasTracking) this.stopTracking(true);
     this.scanMode = mode;
+    this.optOrigin = null;
+    this.lastOptPos = null;
     this.lastBodyAspect = null;
+    this.lastBodyZone = '';
+    this.fx.reset();
+    this.fy.reset();
+    this.fz.reset();
     this.bodyMapper.resetFilters();
     this.updateModeUI();
   }
@@ -699,7 +969,7 @@ export class HostPhoneTracker {
       };
     }
     const isPrivateHost = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*\.local)$/i.test(location.hostname);
-    if (location.protocol.startsWith('http') && isPrivateHost) {
+    if (location.protocol === 'https:' && isPrivateHost) {
       fetch('/api/info', { cache: 'no-store' })
         .then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
         .then((info) => {
@@ -754,6 +1024,10 @@ export class HostPhoneTracker {
           });
           conn.on('data', (pkt: any) => {
             this.rtcConnected = true;
+            if (pkt && pkt.type === 'ping') {
+              try { conn.send({ type: 'pong', t: pkt.t, room: this.room }); } catch {}
+              return;
+            }
             if (pkt && Array.isArray(pkt.q)) this.handleImuPacket(pkt as ImuPacket);
           });
           conn.on('close', () => {
@@ -915,6 +1189,7 @@ export class HostPhoneTracker {
 
     if (isLocalhostOrFile && !this.cloudPeerId) {
       this.qrContainer.classList.add('is-setup');
+      this.qrContainer.title = '';
       this.qrContainer.innerHTML = `
         <div class="pp-setup-card">
           <b>📲 Link Companion Phone HTML</b>
@@ -941,10 +1216,11 @@ export class HostPhoneTracker {
       this.btnCloud.hidden = true;
     } else {
       this.qrContainer.classList.remove('is-setup');
-      this.qrContainer.innerHTML = renderQRCodeSVG(url, 136);
+      this.qrContainer.title = 'Click to enlarge QR code for instant phone scanning';
+      this.qrContainer.innerHTML = renderQRCodeSVG(url, 184);
       const label = url.startsWith('SONOPELVIS://')
-        ? `ROOM ${this.room} · Scan inside Phone HTML`
-        : (url.length > 68 ? url.slice(0, 65) + '…' : url);
+        ? `ROOM ${this.room} · 🔍 Click QR to enlarge`
+        : `ROOM ${this.room} · 🔍 Click QR to enlarge`;
       this.qrUrlEl.textContent = label;
       this.qrUrlEl.title = url;
       this.btnCloud.hidden = !!this.cloudPeerId;
@@ -1297,7 +1573,7 @@ export class HostPhoneTracker {
         void this.ensurePoseModel();
       }
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: 'user' },
         audio: false,
       });
       this.demoMode = false;
@@ -1322,6 +1598,7 @@ export class HostPhoneTracker {
     this.tracking = true;
     this.optOrigin = null;
     this.lastOptPos = null;
+    this.poseMissStreak = 0;
     this.hasEmittedPose = false;
     this.lastBodyAspect = null;
     this.bodyMapper.resetFilters();
@@ -1482,7 +1759,7 @@ export class HostPhoneTracker {
     lmOverride?: PoseLandmark2D[] | null,
     nowSec: number = performance.now() / 1000
   ): { aspect: BodyAspect | null; zone: string } {
-    const W = 480, H = 360;
+    const W = CAP_W, H = CAP_H;
     if (this.captureCanvas.width !== W || this.captureCanvas.height !== H) {
       this.captureCanvas.width = W;
       this.captureCanvas.height = H;
@@ -1495,8 +1772,45 @@ export class HostPhoneTracker {
     let lm: PoseLandmark2D[] | null = lmOverride ?? null;
     let worldLm: PoseLandmark2D[] | null = lmOverride ?? null;
     if (!lm && !this.bodyMapper.hasLapCalibration() && !this.bodyMapper.getOverrideLandmarks() && this.poseLandmarker) {
-      const det = detectPoseLandmarks(this.poseLandmarker, src as TexImageSource, nowSec * 1000);
-      if (det) { lm = det.lm; worldLm = det.worldLm; }
+      const det = detectPoseLandmarks(this.poseLandmarker, this.captureCanvas, nowSec * 1000);
+      if (det) {
+        lm = det.lm;
+        worldLm = det.worldLm;
+        this.poseMissStreak = 0;
+      } else {
+        this.poseMissStreak++;
+        // Low-contrast / close-up ROI recovery pass when raw frame misses
+        if (this.poseMissStreak >= 2) {
+          if (this.enhanceCanvas.width !== W || this.enhanceCanvas.height !== H) {
+            this.enhanceCanvas.width = W;
+            this.enhanceCanvas.height = H;
+          }
+          const padOut = (this.poseMissStreak & 1) === 1;
+          const sc = padOut ? 0.78 : 1.0;
+          const ox = padOut ? (1 - sc) * 0.5 : 0;
+          const oy = padOut ? (1 - sc) * 0.5 : 0;
+          this.enhCtx.save();
+          this.enhCtx.fillStyle = '#242b33';
+          this.enhCtx.fillRect(0, 0, W, H);
+          this.enhCtx.filter = 'contrast(1.36) brightness(1.14)';
+          this.enhCtx.drawImage(this.captureCanvas, ox * W, oy * H, W * sc, H * sc);
+          this.enhCtx.restore();
+
+          const detEnh = detectPoseLandmarks(this.poseLandmarker, this.enhanceCanvas, nowSec * 1000 + 0.5);
+          if (detEnh) {
+            this.poseMissStreak = 0;
+            worldLm = detEnh.worldLm;
+            lm = padOut
+              ? detEnh.lm.map((p) => ({
+                  x: (p.x - ox) / sc,
+                  y: (p.y - oy) / sc,
+                  z: p.z,
+                  visibility: p.visibility,
+                }))
+              : detEnh.lm;
+          }
+        }
+      }
     }
 
     const est = this.bodyMapper.estimate(lm, worldLm, markers, W, H, nowSec);
@@ -1574,21 +1888,87 @@ export class HostPhoneTracker {
         this.cb.onUserMovedProbe();
         this.cb.onPoseChanged();
       }
+    } else if (!target && markers.length > 0 && !isClutch && !this.frozen) {
+      // Seamless Optical Fiducial 6-DoF fallback when phone markers are visible without body landmarks
+      const optPose = estimatePhonePose(markers, W, H);
+      if (optPose) {
+        this.lastOptPos = optPose.pos;
+        this.optAngles = optPose.euler;
+        if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
+        if (!this.optOrigin) {
+          this.optOrigin = [...optPose.pos];
+          this.optBaseAngles = { ...optPose.euler };
+          this.lastBodyZone = 'Optical Fiducial Probe';
+          this.fx.reset(0, nowSec);
+          this.fy.reset(0, nowSec);
+          this.fz.reset(0, nowSec);
+        } else {
+          const dx = this.fx.filter(optPose.pos[0] - this.optOrigin[0], nowSec);
+          const dy = this.fy.filter(optPose.pos[1] - this.optOrigin[1], nowSec);
+          const dHoriz = THREE.MathUtils.clamp((this.mount === 'facing' ? -dx : dx) * this.sensitivity * 0.85, -0.11, 0.11);
+          const dVert = THREE.MathUtils.clamp(-dy * this.sensitivity * 0.85, -0.14, 0.14);
+
+          const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.cb.camera.quaternion);
+          camRight.y = 0;
+          if (camRight.lengthSq() < 1e-4) camRight.set(1, 0, 0);
+          camRight.normalize();
+          const cand = this.tareSurface
+            .clone()
+            .addScaledVector(camRight, dHoriz)
+            .addScaledVector(new THREE.Vector3(0, 1, 0), dVert);
+          const rayOrigin = cand.clone().addScaledVector(this.tareNormal, 0.22);
+          const rayDir = this.tareNormal.clone().negate();
+          let hit = this.raycastSkin(rayOrigin, rayDir);
+          if (!hit) {
+            const coreDir = new THREE.Vector3(-0.008, cand.y, -0.010).sub(rayOrigin).normalize();
+            hit = this.raycastSkin(rayOrigin, coreDir);
+          }
+          if (hit) {
+            const hitPt = hit.point;
+            const hitN = smoothSkinNormal(hit, rayDir);
+            this.currentSurface.copy(hitPt);
+            this.currentNormal.copy(hitN);
+            this.lastBodyZone = 'Optical Fiducial Probe';
+
+            const rot = this.hasImu
+              ? this.frozenAngles.rotate
+              : Math.max(-180, Math.min(180, this.fRot.filter(optPose.euler.rotate - this.optBaseAngles.rotate, nowSec)));
+            const tilt = this.hasImu
+              ? this.frozenAngles.tilt
+              : Math.max(-45, Math.min(45, this.fTilt.filter(optPose.euler.tilt - this.optBaseAngles.tilt, nowSec)));
+            const rock = this.hasImu
+              ? this.frozenAngles.rock
+              : Math.max(-35, Math.min(35, this.fRock.filter(optPose.euler.rock - this.optBaseAngles.rock, nowSec)));
+
+            this.cb.pose.setBodySurfacePose(hitPt, hitN, rot, tilt, rock, undefined, true);
+            const distMoved = this.hasEmittedPose ? hitPt.distanceTo(this.lastEmitPos) : Infinity;
+            if (distMoved > 0.00012 || !this.hasEmittedPose) {
+              this.lastEmitPos.copy(hitPt);
+              this.lastEmitAng = { rotate: rot, tilt, rock };
+              this.hasEmittedPose = true;
+              this.cb.onUserMovedProbe();
+              this.cb.onPoseChanged();
+            }
+          }
+        }
+      }
     }
 
     const hz = this.imuCountWindow.length;
     const p = this.cb.pose;
-    const srcTag = est?.probeSource === 'aruco' ? 'ArUco' : (est?.probeSource === 'hand' ? 'Hand' : 'NoProbe');
+    const srcTag = (est?.probeSource === 'aruco' || markers.length > 0)
+      ? `ArUco ${markers.length}/2`
+      : (est?.probeSource === 'hand' ? 'Hand' : 'NoProbe');
     const imuTag = this.hasImu ? `IMU ${hz}Hz` : (this.demoMode ? 'Demo' : (this.poseLoading ? 'AI Loading…' : (this.poseError ? 'Lap Cal Only' : 'Cam Only')));
-    const zoneTag = target?.zone ?? this.lastBodyZone ?? 'Show pelvis/lap + scanning hand';
+    const zoneTag = target?.zone ?? (markers.length > 0 ? (this.lastBodyZone || 'Optical Fiducial Locked') : (this.lastBodyZone || 'Show torso/hip or phone beacon'));
     this.telemetryEl.textContent = `${zoneTag} · ${srcTag}+${imuTag} · R:${p.rotate.toFixed(0)}° T:${p.tilt.toFixed(0)}°`;
 
-    return { aspect: est?.aspect ?? null, zone: target?.zone ?? '' };
+    return { aspect: est?.aspect ?? null, zone: target?.zone ?? (markers.length > 0 ? this.lastBodyZone : '') };
   }
 
   /** Detect Dual-Marker ArUco targets in Desk Marker mode, update preview overlay, and fuse 6-DoF probe pose. */
   public processImageSource(src: CanvasImageSource, nowSec: number = performance.now() / 1000): OpticalPose | null {
-    const W = 480, H = 360;
+    const W = CAP_W, H = CAP_H;
     if (this.captureCanvas.width !== W || this.captureCanvas.height !== H) {
       this.captureCanvas.width = W;
       this.captureCanvas.height = H;
@@ -1746,6 +2126,7 @@ export class HostPhoneTracker {
     this.bc?.close();
     this.sse?.close();
     try { this.hostPeer?.destroy(); } catch {}
+    if (this.qrZoomModal) { this.qrZoomModal.remove(); this.qrZoomModal = null; }
     if (this.keyDownFn) window.removeEventListener('keydown', this.keyDownFn);
     if (this.keyUpFn) window.removeEventListener('keyup', this.keyUpFn);
   }
