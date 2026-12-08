@@ -28,7 +28,10 @@ const SHORT: Record<string, string> = {
   it_tract: 'IT tract', inguinal_lig: 'Inguinal lig.', int_oblique: 'Internal oblique',
   ext_oblique: 'External oblique', transversus: 'Transversus abd.', dcia: 'DCIA', scia: 'SCIA',
   sciatic: 'Sciatic n.', qf: 'Quadratus femoris', obt_ext: 'Obturator externus', obt_int: 'Obturator internus',
-  piriformis: 'Piriformis', add_longus: 'Adductor longus', add_brevis: 'Adductor brevis',
+  piriformis: 'Piriformis', piriformis_fascia: 'Piriformis fascia', gem_sup: 'Superior gemellus', gem_inf: 'Inferior gemellus',
+  sgn: 'Sup. gluteal n.', nqf: 'N. to quadratus fem.', pfcn: 'Post. fem. cut. n.',
+  obn_ant: 'Obturator n. (ant.)', obn_post: 'Obturator n. (post.)',
+  add_longus: 'Adductor longus', add_brevis: 'Adductor brevis',
   add_magnus: 'Adductor magnus', gracilis: 'Gracilis', vastus_lat: 'Vastus lateralis',
   vastus_int: 'Vastus intermedius', vastus_med: 'Vastus medialis', eia: 'Ext. iliac a.', eiv: 'Ext. iliac v.',
   sga: 'Sup. gluteal a.', iga: 'Inf. gluteal a.', gsv: 'Great saphenous v.',
@@ -604,6 +607,7 @@ function applySweep(t: number) {
   for (const k of keys) if (t + 0.05 >= k.t) active = k;
   $('sweepNote').textContent = active.note;
   ($('sweepScrub') as HTMLInputElement).value = String(t);
+  if (needleState.on) syncNeedle();
   dirtySim = true;
 }
 
@@ -785,7 +789,7 @@ function initSplitDrag() {
 function syncNeedle() {
   if (!sim || !frame) return;
   const c = sim.common;
-  const on = needleState.on;
+  const on = needleState.on && !sweepPlaying && sweepT >= 0.96;
   const [eu, ev] = preset.needle.entry;
   const [tu, tv] = preset.needle.tip;
   const t = THREE.MathUtils.clamp(needleState.adv / 100, 0.1, 1);
@@ -1032,25 +1036,32 @@ function computeLabels() {
   const out = soft.sort((a, b) => b.pri - a.pri).slice(0, 11);
 
   // cortical bony landmarks projected onto the shallowest cortical contour
-  const wideScan = userMovedProbe || Math.hypot(pose.slide, pose.shift) > 20;
+  const wideScan = userMovedProbe || sweepPlaying || sweepT < 0.98 || Math.hypot(pose.slide, pose.shift) > 20;
   if (frame && bonePts.length && (preset.boneLabels.length || wideScan)) {
     const aiisTrue = landmarks['Anterior inferior iliac spine']?.clone().add(new THREE.Vector3(0.0073, 0.0084, 0.0053));
     const LMS: [string, THREE.Vector3 | undefined][] = [
       ['AIIS', aiisTrue],
       ['IPE', landmarks['Iliopubic eminence']],
       ['ASIS', landmarks['Anterior superior iliac spine']],
+      ['Greater troch.', new THREE.Vector3(-0.048, -0.012, -0.025)],
       ['Greater troch.', new THREE.Vector3(-0.035, -0.042, -0.037)],
       ['Ischial tub.', new THREE.Vector3(0.028, -0.045, -0.054)],
+      ['Post. ilium', new THREE.Vector3(-0.014, 0.050, -0.036)],
+      ['Post. acetabulum', new THREE.Vector3(-0.008, 0.006, -0.022)],
+      ['Inf.-med. acetabulum', new THREE.Vector3(0.025, -0.018, 0.010)],
       ['Femoral head', new THREE.Vector3(0.007, 0.012, 0.020)],
       ['Femoral neck', new THREE.Vector3(-0.012, -0.024, 0.012)],
     ];
+    const seenLm = new Set<string>();
     for (const [short, P] of LMS) {
+      if (seenLm.has(short)) continue;
       if (!wideScan && !preset.boneLabels.includes(short)) continue;
       if (!P) continue;
       const d = P.clone().sub(frame.origin);
       if (Math.abs(d.dot(frame.elev)) > 0.018) continue;
       const q = nearest(bonePts, d.dot(frame.lat), d.dot(frame.depth));
       if (q && q[2] < 0.018) {
+        seenLm.add(short);
         out.push({ text: short, ax: q[0], ay: q[1], color: '#fff2d6', pri: preset.boneLabels.includes(short) ? 14 : 11 });
       }
     }
@@ -1226,7 +1237,7 @@ function loop() {
   if (sweepPlaying) {
     sweepT = Math.min(1, sweepT + dt * 0.18);
     applySweep(sweepT);
-    if (sweepT >= 1) { sweepPlaying = false; updateSweepBtn(); }
+    if (sweepT >= 1) { sweepPlaying = false; updateSweepBtn(); syncNeedle(); dirtySim = true; }
   }
   controls.update();
   const t0 = performance.now();

@@ -62,6 +62,7 @@ const BY_ID: Record<string, Partial<Tissue>> = {
   psoas: { priority: 4 }, iliacus: { priority: 4 }, pectineus: { priority: 4 },
   sartorius: { priority: 4 }, rectus_fem: { priority: 4 },
   int_oblique: { priority: 4 }, ext_oblique: { priority: 4 }, qf: { priority: 4 }, obt_ext: { priority: 4 },
+  piriformis: { priority: 5 }, glut_med: { priority: 4 }, glut_min: { priority: 4 }, isflig: { priority: 5 },
   glut_max: { cell: 1.4, priority: 4 },
   // Fat-rich femoral triangle lymph nodes are typically hypoechoic with echogenic hilum
   ln_sl: { echo: 0.28 }, ln_sm: { echo: 0.28 }, ln_inf: { echo: 0.28 },

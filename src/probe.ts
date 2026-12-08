@@ -51,33 +51,33 @@ export const PRESETS: Preset[] = [
     },
     caption: 'Transverse-oblique view along the superior pubic ramus. Bright cortical line runs from the AIIS (lateral) to the iliopubic eminence (medial). The psoas tendon lies directly on the bone in the groove between them, deep to the iliopsoas. Femoral vessels and nerve sit medially and superficially. Target: deep to psoas tendon on the ramus periosteum.',
     labels: ['fa', 'fv', 'fn', 'iliacus', 'psoas', 'psoas_tendon', 'pectineus', 'sartorius', 'rectus_fem', 'fascia_iliaca', 'fascia_lata', 'hip_bone'],
-    boneLabels: ['AIIS', 'IPE'],
+    boneLabels: ['ASIS', 'AIIS', 'IPE'],
     camera: { pos: [-0.16, 0.12, 0.42], target: [-0.005, 0.015, 0.03] },
     sweep: [
-      { t: 0.0, slide: 12, shift: -18, rotate: -22, tilt: 0, rock: 0, note: '1. Start transverse over the lateral AIIS (bright hyperechoic bump below sartorius).' },
-      { t: 0.35, slide: 6, shift: -6, rotate: -10, tilt: 0, rock: 0, note: '2. Align oblique-transverse between AIIS (lateral) and iliopubic eminence (medial).' },
-      { t: 0.7, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Identify the hyperechoic psoas tendon on the ramus beneath iliopsoas, medial to AIIS.' },
-      { t: 1.0, slide: -2, shift: 2, rotate: 2, tilt: -4, rock: 0, note: '4. Fine tilt keeps femoral nerve & artery safely medial/superficial while exposing the bony target.' },
+      { t: 0.0, slide: 52, shift: -26, rotate: -26, tilt: 0, rock: 0, note: '1. Start transverse over the palpable ASIS (superolateral hyperechoic bony shadow).' },
+      { t: 0.35, slide: 10, shift: -16, rotate: -26, tilt: 0, rock: 0, note: '2. Slide caudally down the anterior ilium in transverse view to identify the deeper AIIS shelf.' },
+      { t: 0.70, slide: 3, shift: -5, rotate: -10, tilt: 0, rock: 0, note: '3. Keeping AIIS lateral, rotate ~45° parallel to the inguinal crease to bring IPE into view medially.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '4. Final PENG view: psoas tendon in the AIIS–IPE groove; femoral vessels & nerve safely superficial-medial.' },
     ],
     needle: { entry: [-0.036, 0.020], tip: [-0.002, 0.048], injRadii: [0.011, 0.0038] },
   },
   {
     id: 'ificb', name: 'Infra-inguinal fascia iliaca', short: 'I-FICB', probe: 'linear', depth: 0.045, gain: -8, press: 8, ready: true,
     pose: () => ({
-      anchor: new THREE.Vector3(0.008, -0.008, 0.025),
+      anchor: new THREE.Vector3(-0.006, -0.008, 0.025),
       lat: new THREE.Vector3(1, 0, 0),
       beam: new THREE.Vector3(0, 0, -1),
     }),
     caption: 'Transverse inguinal crease view with linear transducer. Two fascial planes (fascia lata superficially, fascia iliaca deeper) overlie the wedge-shaped iliacus laterally and femoral nerve/vessels medially. Target: lateral to the femoral nerve, immediately deep to fascia iliaca.',
-    labels: ['fa', 'fv', 'fn', 'iliacus', 'psoas', 'psoas_tendon', 'sartorius', 'pectineus', 'fascia_iliaca', 'fascia_lata'],
+    labels: ['fa', 'fv', 'fn', 'iliacus', 'psoas', 'psoas_tendon', 'sartorius', 'rectus_fem', 'pectineus', 'fascia_iliaca', 'fascia_lata'],
     boneLabels: [],
     camera: { pos: [-0.14, 0.08, 0.42], target: [0.0, -0.005, 0.03] },
     sweep: [
-      { t: 0.0, slide: 0, shift: 16, rotate: 0, tilt: 0, rock: 0, note: '1. Locate pulsatile femoral artery and compressible femoral vein medially.' },
-      { t: 0.5, slide: 0, shift: 6, rotate: 0, tilt: 0, rock: 0, note: '2. Slide laterally across the femoral nerve sitting under fascia iliaca.' },
-      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Center lateral to femoral nerve over iliacus; deposit spread beneath fascia iliaca.' },
+      { t: 0.0, slide: 0, shift: 30, rotate: 0, tilt: 0, rock: 0, note: '1. Start medially at the inguinal crease over the pulsatile femoral artery & compressible vein.' },
+      { t: 0.5, slide: 0, shift: 15, rotate: 0, tilt: 0, rock: 0, note: '2. Slide laterally across the femoral nerve, tracing continuous fascia iliaca over iliopsoas.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Target view lateral to femoral nerve: sartorius wedge (under fascia lata) meeting iliacus (under fascia iliaca).' },
     ],
-    needle: { entry: [-0.018, 0.012], tip: [-0.001, 0.028], injRadii: [0.009, 0.003] },
+    needle: { entry: [-0.019, 0.012], tip: [0.002, 0.028], injRadii: [0.009, 0.003] },
   },
   {
     id: 'sficb', name: 'Supra-inguinal fascia iliaca', short: 'S-FICB', probe: 'linear', depth: 0.055, gain: -8, press: 6, ready: true,
@@ -94,73 +94,71 @@ export const PRESETS: Preset[] = [
     boneLabels: ['ASIS'],
     camera: { pos: [-0.16, 0.16, 0.42], target: [-0.01, 0.04, 0.04] },
     sweep: [
-      { t: 0.0, slide: 0, shift: -16, rotate: 20, tilt: 0, rock: 0, note: '1. Start near the ASIS shadow with the probe oriented along the thigh.' },
-      { t: 0.4, slide: 12, shift: -4, rotate: 6, tilt: 0, rock: 0, note: '2. Slide medially into the iliac fossa until iliacus is framed under the bowtie.' },
-      { t: 0.8, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Classic bowtie sign: sartorius caudally, internal oblique cranially over fascia iliaca.' },
-      { t: 1.0, slide: 0, shift: 2, rotate: 0, tilt: 3, rock: 0, note: '4. Confirm DCIA superficial to fascia iliaca; target deep to fascia iliaca above the iliacus.' },
+      { t: 0.0, slide: 22, shift: 18, rotate: -10, tilt: 0, rock: 0, note: '1. Place linear probe parasagittally directly over the palpable ASIS (superficial bony shadow).' },
+      { t: 0.5, slide: 10, shift: 8, rotate: -5, tilt: 0, rock: 0, note: '2. Slide medially off the ASIS into the iliac fossa as iliacus emerges beneath fascia iliaca.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Rotate cranial end ~10° toward umbilicus for the Bowtie sign: sartorius caudally, internal oblique cranially, and DCIA superficial to fascia iliaca.' },
     ],
     needle: { entry: [-0.018, 0.014], tip: [0.005, 0.032], injRadii: [0.010, 0.003] },
   },
   {
     id: 'iahj', name: 'Intra-articular hip', short: 'IA Hip', probe: 'convex', depth: 0.080, gain: -14, press: 12, ready: true,
-    pose: (lm) => {
-      const fh = lm['Head of femur'], fnk = lm['Neck of femur'];
-      const lat = fh.clone().sub(fnk).normalize(); // caudal-lateral neck (left) -> cranial-medial head (right)
-      const beam = new THREE.Vector3(0.1, 0, -1).normalize();
+    pose: () => {
+      const anchor = new THREE.Vector3(-0.005, -0.010, 0.002);
+      const lat = new THREE.Vector3(0.42, 0.906, 0.04).normalize(); // caudal-lateral neck (left) -> cranial-medial head (right)
+      const beam = new THREE.Vector3(0.10, 0, -1).normalize();
       beam.sub(lat.clone().multiplyScalar(beam.dot(lat))).normalize();
-      const anchor = fh.clone().lerp(fnk, 0.5);
       return { anchor, lat, beam };
     },
     caption: 'Anterior longitudinal parasagittal-oblique view along the femoral neck axis. Rounded echogenic femoral head and sloped neck meet beneath the labrum and anterior joint capsule. Target: anterior synovial recess at the head–neck junction.',
-    labels: ['femur', 'hip_bone', 'labrum', 'capsule', 'iliacus', 'psoas', 'psoas_tendon', 'sartorius', 'rectus_fem', 'fascia_iliaca'],
+    labels: ['femur', 'hip_bone', 'labrum', 'capsule', 'fa', 'fv', 'fn', 'lcfa', 'iliacus', 'psoas', 'psoas_tendon', 'sartorius', 'rectus_fem', 'fascia_iliaca'],
     boneLabels: ['Femoral head', 'Femoral neck'],
     camera: { pos: [-0.15, 0.08, 0.44], target: [0.0, -0.01, 0.03] },
     sweep: [
-      { t: 0.0, slide: 0, shift: 0, rotate: -45, tilt: 0, rock: 0, note: '1. Locate the bright round femoral head on transverse scan.' },
-      { t: 0.5, slide: 0, shift: 0, rotate: -18, tilt: 0, rock: 0, note: '2. Rotate obliquely until aligned with the long axis of the femoral neck.' },
-      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Visualize acetabular rim, hyperechoic labrum, and anterior capsule recess at the head-neck junction.' },
+      { t: 0.0, slide: -14, shift: 22, rotate: 65, tilt: 0, rock: 0, note: '1. Start transverse over the bright round femoral head; identify femoral nerve, artery & vein medially.' },
+      { t: 0.5, slide: -6, shift: 10, rotate: 28, tilt: 0, rock: 0, note: '2. Keep femoral head in view while rotating into the parasagittal-oblique axis of the femoral neck.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Longitudinal neck view: acetabular rim & labrum cranially, rounded femoral head, and anterior capsule recess at the head–neck junction.' },
     ],
-    needle: { entry: [-0.042, 0.020], tip: [-0.008, 0.052], injRadii: [0.008, 0.0035] },
+    needle: { entry: [-0.038, 0.018], tip: [0.000, 0.047], injRadii: [0.008, 0.0035] },
   },
   {
-    id: 'phpn', name: 'Posterior hip neurolysis', short: 'PHPN', probe: 'convex', depth: 0.100, gain: -12, press: 18, ready: true,
+    id: 'phpn', name: 'Posterior hip neurolysis', short: 'PHPN', probe: 'convex', depth: 0.085, gain: -12, press: 16, ready: true,
     pose: () => {
-      const anchor = new THREE.Vector3(-0.010, -0.042, -0.025);
-      const lat = new THREE.Vector3(0.96, -0.25, 0.1).normalize(); // GT (left) -> ischial tuberosity (right)
-      const beam = new THREE.Vector3(-0.15, 0, 0.99).normalize();   // posterior -> anterior
+      const anchor = new THREE.Vector3(-0.018, 0.004, -0.025);
+      const lat = new THREE.Vector3(0.95, 0.16, -0.26).normalize(); // lateral GT (left) -> medial sciatic notch (right)
+      const beam = new THREE.Vector3(0.24, 0.0, 0.97).normalize();   // posterior -> anterior
       beam.sub(lat.clone().multiplyScalar(beam.dot(lat))).normalize();
       return { anchor, lat, beam };
     },
-    caption: 'Posterior subgluteal transverse view between the greater trochanter (lateral) and ischial tuberosity (medial). Beneath gluteus maximus, the honeycomb sciatic nerve crosses quadratus femoris; deeper lies the posterior capsule and obturator externus.',
-    labels: ['glut_max', 'qf', 'sciatic', 'femur', 'hip_bone', 'capsule', 'obt_ext'],
-    boneLabels: ['Greater troch.', 'Ischial tub.'],
-    camera: { pos: [-0.18, 0.08, -0.46], target: [0.0, -0.03, -0.03] },
+    caption: 'Posterior transverse-oblique view along the piriformis plane toward the greater trochanter. Deep to gluteus maximus and piriformis lies the superolateral posterior hip capsule (ischiofemoral ligament) over the posterior acetabular rim and femoral head, keeping the sciatic nerve safely medial at the greater sciatic notch.',
+    labels: ['glut_max', 'glut_med', 'glut_min', 'piriformis', 'isflig', 'capsule', 'labrum', 'sciatic', 'sga', 'iga', 'femur', 'hip_bone'],
+    boneLabels: ['Post. ilium', 'Post. acetabulum', 'Greater troch.'],
+    camera: { pos: [-0.20, 0.10, -0.46], target: [-0.015, 0.01, -0.03] },
     sweep: [
-      { t: 0.0, slide: 18, shift: -14, rotate: 0, tilt: 0, rock: 0, note: '1. Start cranially over gluteus maximus to find the greater trochanter & ischial spine level.' },
-      { t: 0.5, slide: 6, shift: -6, rotate: 0, tilt: 0, rock: 0, note: '2. Scan caudally between greater trochanter (lateral) and ischial tuberosity (medial).' },
-      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Identify sciatic nerve superficial to quadratus femoris; target deep to QF along posterior capsule.' },
+      { t: 0.0, slide: -48, shift: 6, rotate: 0, tilt: 0, rock: 0, note: '1. Start cranially over the posterior ilium showing gluteus maximus, medius & minimus above the continuous iliac cortex.' },
+      { t: 0.5, slide: -18, shift: 22, rotate: 0, tilt: 0, rock: 0, note: '2. Slide caudally to the greater sciatic notch to reveal piriformis deep to gluteus maximus and locate the sciatic nerve medially.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Slide laterally along piriformis toward the greater trochanter to frame the superolateral posterior hip capsule deep to piriformis.' },
     ],
-    needle: { entry: [-0.042, 0.028], tip: [-0.005, 0.078], injRadii: [0.009, 0.004] },
+    needle: { entry: [0.038, 0.022], tip: [0.004, 0.064], injRadii: [0.008, 0.0035] },
   },
   {
-    id: 'ima', name: 'Inferomedial acetabulum', short: 'IMA', probe: 'convex', depth: 0.080, gain: -14, press: 8, ready: true,
+    id: 'ima', name: 'Inferomedial acetabulum', short: 'IMA', probe: 'convex', depth: 0.075, gain: -14, press: 10, ready: true,
     pose: () => {
-      const anchor = new THREE.Vector3(0.008, -0.024, 0.005);
-      const lat = new THREE.Vector3(0.92, -0.25, -0.28).normalize();
-      const beam = new THREE.Vector3(0.10, -0.05, -0.99).normalize();
+      const anchor = new THREE.Vector3(0.036, -0.026, 0.015);
+      const lat = new THREE.Vector3(0.88, -0.34, -0.33).normalize();
+      const beam = new THREE.Vector3(0.22, -0.08, -0.97).normalize();
       beam.sub(lat.clone().multiplyScalar(beam.dot(lat))).normalize();
       return { anchor, lat, beam };
     },
-    caption: 'Anteromedial sub-pectineal oblique view targeting articular branches from the obturator and accessory obturator nerves. Deep to pectineus and obturator externus lies the inferomedial acetabulum/pubic ramus groove.',
-    labels: ['pectineus', 'obt_ext', 'fa', 'fv', 'fn', 'capsule', 'labrum', 'femur', 'hip_bone', 'iliacus', 'psoas'],
-    boneLabels: ['Femoral neck'],
-    camera: { pos: [0.16, 0.08, 0.42], target: [0.01, -0.02, 0.02] },
+    caption: 'Anteromedial oblique view inferomedial to the femoral head (classic Scan 2 position). After sliding medially and caudally until the femoral head disappears, the inferomedial acetabulum and subpectineal–obturator externus plane sit centrally while the femoral vessels shift safely toward the lateral margin.',
+    labels: ['pectineus', 'obt_ext', 'obn_ant', 'obn_post', 'add_longus', 'add_brevis', 'fa', 'fv', 'fn', 'capsule', 'labrum', 'femur', 'hip_bone'],
+    boneLabels: ['Femoral head', 'Inf.-med. acetabulum'],
+    camera: { pos: [0.18, 0.08, 0.42], target: [0.025, -0.025, 0.02] },
     sweep: [
-      { t: 0.0, slide: 14, shift: -10, rotate: 0, tilt: 0, rock: 0, note: '1. Identify femoral artery and vein superficially over the pectineus.' },
-      { t: 0.5, slide: 6, shift: 0, rotate: 0, tilt: 4, rock: 0, note: '2. Slide inferomedially along pectineus towards the obturator groove and acetabular notch.' },
-      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Visualize inferomedial acetabular bone contour deep to pectineus & obturator externus.' },
+      { t: 0.0, slide: 14, shift: -18, rotate: 0, tilt: 0, rock: 0, note: '1. Start in oblique hip view (Scan 1) showing the round femoral head, superomedial acetabulum, and superficial femoral vessels.' },
+      { t: 0.5, slide: 7, shift: -9, rotate: 0, tilt: 0, rock: 0, note: '2. Slide medially and caudally along pectineus until the rounded femoral head recedes laterally.' },
+      { t: 1.0, slide: 0, shift: 0, rotate: 0, tilt: 0, rock: 0, note: '3. Scan 2 target: femoral head disappears, framing pectineus, obturator externus & inferomedial acetabular plane.' },
     ],
-    needle: { entry: [-0.036, 0.016], tip: [-0.006, 0.045], injRadii: [0.008, 0.0035] },
+    needle: { entry: [0.034, 0.016], tip: [0.002, 0.038], injRadii: [0.008, 0.0035] },
   },
 ];
 
