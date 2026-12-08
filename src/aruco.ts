@@ -76,29 +76,32 @@ for (const id of [0, 1] as const) {
 export const DUAL_MARKER_SIZE_M = 0.042;
 export const DUAL_MARKER_BASELINE_M = DUAL_MARKER_SIZE_M * (11 / 6); // 0.077 m -> rigid 11:6 aspect ratio
 
-/** Render a crisp 6x6 marker SVG with built-in white quiet zone around the black square. */
+export const MARKER_LIGHT_HEX = '#d4dae0';
+export const MARKER_BEZEL_HEX = '#0b1016';
+
+/** Render a crisp 6x6 marker SVG with built-in anti-bloom soft-white quiet zone around the black square. */
 export function renderMarkerSVG(id: MarkerId, sizePx = 156): string {
   const pat = MARKER_PATTERNS[id];
   const rects: string[] = [];
-  // Outer black 6x6 frame + white inner cells via inverted rects so edges cannot hairline-gap
+  // Outer black 6x6 frame + soft-white inner cells so edges cannot hairline-gap or blow out webcam AE
   rects.push(`<rect x="1" y="1" width="6" height="6" fill="#000000"/>`);
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
       if (pat[r * 4 + c] === 0) {
-        rects.push(`<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#ffffff"/>`);
+        rects.push(`<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="${MARKER_LIGHT_HEX}"/>`);
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="#ffffff"/>${rects.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="${MARKER_LIGHT_HEX}"/>${rects.join('')}</svg>`;
 }
 
-/** Draw marker at top-left (x, y) with total size `size` (including 1-cell border, i.e., 6x6 grid; caller supplies white background). */
+/** Draw marker at top-left (x, y) with total size `size` (including 1-cell border, i.e., 6x6 grid). */
 export function drawMarkerCanvas(ctx: CanvasRenderingContext2D, id: MarkerId, x: number, y: number, size: number): void {
   const pat = MARKER_PATTERNS[id];
   const cell = size / 6;
   ctx.fillStyle = '#000000';
   ctx.fillRect(x, y, size, size);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = MARKER_LIGHT_HEX;
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
       if (pat[r * 4 + c] === 0) {
@@ -109,30 +112,30 @@ export function drawMarkerCanvas(ctx: CanvasRenderingContext2D, id: MarkerId, x:
 }
 
 /**
- * Render a single rigid 8.4x19.4 Dual-Marker SVG locking ID 0 at y=1.2..7.2 (center 4.2)
+ * Render a single rigid 8.4x19.2 Dual-Marker SVG locking ID 0 at y=1.2..7.2 (center 4.2)
  * and ID 1 at y=12.2..18.2 (center 15.2), guaranteeing exact baseline/size = 11/6 across any screen size
- * while minimizing excess white glare area around the 1.2-cell quiet zone.
+ * with soft-white #d4dae0 anti-bloom fill and ID 1 flush near the bottom charging-port edge.
  */
 export function renderDualMarkerCardSVG(): string {
   const parts: string[] = [
-    `<rect width="8.4" height="19.4" rx="0.35" fill="#ffffff"/>`,
+    `<rect width="8.4" height="19.2" rx="0.35" fill="${MARKER_LIGHT_HEX}"/>`,
     `<rect x="1.2" y="1.2" width="6" height="6" fill="#000000"/>`,
     `<rect x="1.2" y="12.2" width="6" height="6" fill="#000000"/>`,
   ];
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
       if (MARKER_PATTERNS[0][r * 4 + c] === 0) {
-        parts.push(`<rect x="${2.2 + c}" y="${2.2 + r}" width="1" height="1" fill="#ffffff"/>`);
+        parts.push(`<rect x="${2.2 + c}" y="${2.2 + r}" width="1" height="1" fill="${MARKER_LIGHT_HEX}"/>`);
       }
       if (MARKER_PATTERNS[1][r * 4 + c] === 0) {
-        parts.push(`<rect x="${2.2 + c}" y="${13.2 + r}" width="1" height="1" fill="#ffffff"/>`);
+        parts.push(`<rect x="${2.2 + c}" y="${13.2 + r}" width="1" height="1" fill="${MARKER_LIGHT_HEX}"/>`);
       }
     }
   }
-  return `<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8.4 19.4" shape-rendering="crispEdges">${parts.join('')}</svg>`;
+  return `<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8.4 19.2" shape-rendering="crispEdges">${parts.join('')}</svg>`;
 }
 
-/** Draw the exact rigid 8.4x19.4 Dual-Marker card centered at (centerX, centerY) with width `cardWidthPx`. */
+/** Draw the exact rigid 8.4x19.2 Dual-Marker card centered at (centerX, centerY) with width `cardWidthPx` inside a dark bezel. */
 export function drawDualMarkerCardCanvas(
   ctx: CanvasRenderingContext2D,
   centerX: number,
@@ -140,10 +143,12 @@ export function drawDualMarkerCardCanvas(
   cardWidthPx: number
 ): void {
   const u = cardWidthPx / 8.4;
-  const cardHeightPx = u * 19.4;
+  const cardHeightPx = u * 19.2;
   const x0 = centerX - cardWidthPx * 0.5;
   const y0 = centerY - cardHeightPx * 0.5;
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = MARKER_BEZEL_HEX;
+  ctx.fillRect(x0 - 2, y0 - 2, cardWidthPx + 4, cardHeightPx + 4);
+  ctx.fillStyle = MARKER_LIGHT_HEX;
   ctx.fillRect(x0, y0, cardWidthPx, cardHeightPx);
   drawMarkerCanvas(ctx, 0, x0 + 1.2 * u, y0 + 1.2 * u, 6 * u);
   drawMarkerCanvas(ctx, 1, x0 + 1.2 * u, y0 + 12.2 * u, 6 * u);

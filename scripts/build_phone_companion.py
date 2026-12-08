@@ -2,9 +2,11 @@
 """Build standalone Smartphone Companion Probe HTML (sonopelvis_phone_probe.html).
 
 Inlines minified jsQR (multi-crop + BarcodeDetector camera QR scanner) + PeerJS (WebRTC
-direct laptop pairing with keepalive & auto-reconnect) + anti-glare 8.4x19.4 Dual-Marker
-ArUco SVG + 60 Hz W3C ZXY quaternion gyroscope + Dual-Engine Screen Wake Lock / NoSleep +
-1.2s Hold-to-Unlock Accidental-Touch Lock Shield inside a physical USG Transducer UI.
+direct laptop pairing with keepalive & auto-reconnect) + soft-white (#d4dae0) anti-bloom
+8.4x19.2 Dual-Marker ArUco SVG flush at the bottom skin-contact edge + top-ergonomic
+controls deck + primary RelativeOrientationSensor ('screen', 60Hz) with deviceorientation
+fallback + Chrome WebXR ARCore 6-DoF Mode A (ASIS->Pubis) & Mode B (3.5cm waistband tag)
++ Dual-Engine Screen Wake Lock / NoSleep + Top-Only 1.2s Hold-to-Unlock Touch Shield.
 
 Usage:
   python3 scripts/build_phone_companion.py [extra_out.html]
@@ -48,17 +50,17 @@ PAT_1 = [0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1]
 
 def build_dual_marker_svg() -> str:
     parts = [
-        '<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8.4 19.4" shape-rendering="crispEdges">',
-        '<rect width="8.4" height="19.4" rx="0.35" fill="#ffffff"/>',
+        '<svg id="ctrlMarkerCard" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8.4 19.2" shape-rendering="crispEdges">',
+        '<rect width="8.4" height="19.2" rx="0.35" fill="#d4dae0"/>',
         '<rect x="1.2" y="1.2" width="6" height="6" fill="#000000"/>',
         '<rect x="1.2" y="12.2" width="6" height="6" fill="#000000"/>',
     ]
     for r in range(4):
         for c in range(4):
             if PAT_0[r * 4 + c] == 0:
-                parts.append(f'<rect x="{2.2 + c:.1f}" y="{2.2 + r:.1f}" width="1" height="1" fill="#ffffff"/>')
+                parts.append(f'<rect x="{2.2 + c:.1f}" y="{2.2 + r:.1f}" width="1" height="1" fill="#d4dae0"/>')
             if PAT_1[r * 4 + c] == 0:
-                parts.append(f'<rect x="{2.2 + c:.1f}" y="{13.2 + r:.1f}" width="1" height="1" fill="#ffffff"/>')
+                parts.append(f'<rect x="{2.2 + c:.1f}" y="{13.2 + r:.1f}" width="1" height="1" fill="#d4dae0"/>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -70,7 +72,7 @@ HTML_TEMPLATE = """<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="SonoPelvis C5-2 Smartphone Ultrasound Transducer Companion with 60 Hz Gyroscope, Optical Fiducial Beacon, Screen Wake-Lock, and Touch-Lock Shield." />
+  <meta name="description" content="SonoPelvis C5-2 Smartphone Ultrasound Transducer Companion with 60 Hz RelativeOrientationSensor, Soft-White Anti-Bloom Optical Beacon, Chrome WebXR 6-DoF ARCore Mode, Screen Wake-Lock, and Touch-Lock Shield." />
   <link rel="icon" href="data:," />
   <title>SonoPelvis USG Transducer Probe</title>
   <style>
@@ -85,6 +87,7 @@ HTML_TEMPLATE = """<!doctype html>
       --lens-cyan: #5ec2ff;
       --awake-green: #4ce896;
       --lock-amber: #ffbe4d;
+      --soft-white: #d4dae0;
       --txt-main: #edf3f9;
       --txt-mute: #93a8bd;
     }
@@ -96,35 +99,39 @@ HTML_TEMPLATE = """<!doctype html>
       touch-action: manipulation; user-select: none; -webkit-user-select: none;
     }
 
-    /* Sculpted Physical Ultrasound Probe Shell */
+    /* Sculpted Physical Ultrasound Probe Shell — Flipped Top-Controls / Bottom-Flush Beacon */
     .probe-shell {
       position: fixed; inset: 0;
       display: flex; flex-direction: column;
-      background:
-        radial-gradient(120% 60% at 50% 42%, #1d2836 0%, #111821 62%, #0a0e14 100%);
+      background: radial-gradient(120% 60% at 50% 42%, #1d2836 0%, #111821 62%, #0a0e14 100%);
+    }
+    .probe-shell.xr-active {
+      background: transparent;
+    }
+    .probe-shell.xr-active .probe-collar,
+    .probe-shell.xr-active .ctrl-deck,
+    .probe-shell.xr-active .probe-orient-strip,
+    .probe-shell.xr-active .probe-footprint {
+      background: rgba(11, 16, 22, 0.88);
+      backdrop-filter: blur(8px);
+    }
+    .probe-shell.xr-active .probe-window {
+      background: rgba(8, 12, 17, 0.14);
+      border-color: rgba(94, 194, 255, 0.45);
+      box-shadow: none;
     }
     .probe-shell.bright-boost .probe-beacon-card {
-      box-shadow: 0 0 0 3px #ffffff, 0 8px 26px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 0 0 2px #0b1016, 0 0 0 3.5px #d4dae0, 0 6px 20px rgba(0, 0, 0, 0.75);
     }
 
-    /* 1. Top Strain-Relief Cable Collar */
+    /* 1. Compact Top Status Collar (thumb-accessible) */
     .probe-collar {
       flex: 0 0 auto;
       background: linear-gradient(180deg, #0b1017 0%, #141d27 100%);
       border-bottom: 1px solid var(--bezel-line);
-      padding: calc(4px + env(safe-area-inset-top, 0px)) 8px 7px;
-      display: flex; flex-direction: column; gap: 6px;
+      padding: calc(3px + env(safe-area-inset-top, 0px)) 8px 5px;
+      display: flex; flex-direction: column; gap: 4px;
       z-index: 5;
-    }
-    .cable-neck {
-      display: flex; align-items: center; justify-content: center; gap: 8px;
-      font-size: 9px; font-weight: 700; letter-spacing: 0.14em; color: #7e95ac;
-      text-transform: uppercase;
-    }
-    .cable-ribs {
-      width: 42px; height: 6px; border-radius: 3px;
-      background: repeating-linear-gradient(90deg, #273647 0 4px, #121922 4px 7px);
-      border: 1px solid #33465b;
     }
     .collar-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0;
@@ -153,22 +160,22 @@ HTML_TEMPLATE = """<!doctype html>
       color: #ffd07a; font: 700 10px/1.1 Inter, system-ui, sans-serif; cursor: pointer; white-space: nowrap; flex-shrink: 0;
     }
 
-    .pair-controls { display: grid; grid-template-columns: 1.2fr 0.95fr auto; gap: 6px; align-items: center; }
+    .pair-controls { display: grid; grid-template-columns: 1.2fr 0.95fr auto; gap: 5px; align-items: center; }
     .pair-controls[hidden] { display: none !important; }
     .scan-btn {
-      padding: 8px 8px; border-radius: 8px; border: 1px solid var(--marker-orange);
-      background: var(--marker-orange); color: #1b0d02; font: 800 11.5px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
+      padding: 7px 8px; border-radius: 8px; border: 1px solid var(--marker-orange);
+      background: var(--marker-orange); color: #1b0d02; font: 800 11px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
     }
     .room-inp {
-      width: 100%; padding: 7px 6px; border-radius: 8px; border: 1px solid #314459;
-      background: #090e14; color: #ffffff; font: 800 12px/1.1 monospace;
+      width: 100%; padding: 6px; border-radius: 8px; border: 1px solid #314459;
+      background: #090e14; color: #ffffff; font: 800 11.5px/1.1 monospace;
       text-transform: uppercase; letter-spacing: 0.12em; text-align: center;
     }
     .link-btn {
-      padding: 8px 11px; border-radius: 8px; border: 1px solid #3c82ba;
-      background: #18354d; color: #c4e6ff; font: 700 11.5px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
+      padding: 7px 10px; border-radius: 8px; border: 1px solid #3c82ba;
+      background: #18354d; color: #c4e6ff; font: 700 11px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
     }
-    .pair-note { font-size: 10px; color: #91a8bf; line-height: 1.32; }
+    .pair-note { font-size: 9.5px; color: #91a8bf; line-height: 1.28; }
     .pair-note[hidden] { display: none !important; }
 
     /* 2. Sculpted Transducer Body with Lateral Marker Notch & Medial Grip Ribs */
@@ -179,13 +186,12 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .probe-shell.body-grip .probe-body { flex-direction: row-reverse; }
 
-    /* Physical-Edge Orientation Marker Ridge (matches 3D probe orange dot!) */
     .probe-marker-rail {
-      width: 26px; flex-shrink: 0;
+      width: 24px; flex-shrink: 0;
       background: linear-gradient(180deg, #2a190d 0%, #3d210d 35%, #e86c1a 50%, #ff9447 72%, #d95d12 100%);
       border-right: 1px solid rgba(255, 174, 112, 0.45);
       display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-      padding: 10px 0 12px; position: relative;
+      padding: 10px 0; position: relative;
       box-shadow: inset -2px 0 6px rgba(0, 0, 0, 0.45);
     }
     .probe-shell.body-grip .probe-marker-rail {
@@ -194,82 +200,171 @@ HTML_TEMPLATE = """<!doctype html>
       box-shadow: inset 2px 0 6px rgba(0, 0, 0, 0.45);
     }
     .marker-led {
-      width: 11px; height: 11px; border-radius: 50%;
+      width: 10px; height: 10px; border-radius: 50%;
       background: #ffb378; border: 2px solid #231003;
       box-shadow: 0 0 10px #ff8a3d;
     }
     .marker-rail-text {
       writing-mode: vertical-rl; transform: rotate(180deg);
-      font: 900 10.5px/1 Inter, system-ui, sans-serif;
-      letter-spacing: 0.15em; color: #fff5ec;
+      font: 900 10px/1 Inter, system-ui, sans-serif;
+      letter-spacing: 0.14em; color: #fff5ec;
       text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
       white-space: nowrap;
     }
     .probe-shell.body-grip .marker-rail-text { transform: none; }
-    /* Raised tactile orientation notch bump near transducer head */
     .marker-notch-bump {
-      width: 16px; height: 34px; border-radius: 8px;
+      width: 15px; height: 30px; border-radius: 8px;
       background: linear-gradient(180deg, #ffd2ad 0%, #ff8a3d 45%, #9e3d04 100%);
       border: 1.5px solid #2b1202;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
     }
 
-    /* Opposing Ergonomic Molded Grip Ribs (Medial side) */
     .probe-grip-rail {
-      width: 16px; flex-shrink: 0;
+      width: 14px; flex-shrink: 0;
       background: linear-gradient(180deg, #10161e 0%, #18212c 50%, #10161e 100%);
       border-left: 1px solid #233040;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
-      padding: 12px 0;
+      padding: 10px 0;
     }
     .probe-shell.body-grip .probe-grip-rail {
       border-left: 0; border-right: 1px solid #233040;
     }
     .grip-rib {
-      width: 9px; height: 14px; border-radius: 4px;
+      width: 8px; height: 13px; border-radius: 4px;
       background: linear-gradient(180deg, #273545 0%, #0e141c 100%);
       border: 1px solid #314255;
     }
 
-    /* Center Sculpted Probe Face */
+    /* Center Probe Face: Top .ctrl-deck + Bottom-Flush #markerStage */
     .probe-face {
       flex: 1 1 auto; min-width: 0; min-height: 0;
       display: flex; flex-direction: column;
-      padding: 6px 8px 6px; gap: 6px;
+      padding: 4px 6px 0 6px; gap: 4px;
     }
+
+    /* TOP Membrane Controls Deck (thumb naturally grips upper half) */
+    .ctrl-deck {
+      flex: 0 0 auto;
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 2px; border-radius: 10px;
+      transition: opacity 0.18s ease;
+      z-index: 4;
+    }
+    .probe-shell.is-locked .ctrl-deck {
+      opacity: 0.25;
+      filter: saturate(0.5);
+    }
+    .probe-inclinometer {
+      flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 3px 8px; border-radius: 7px;
+      background: #0d131b; border: 1px solid #253445;
+      font-size: 10px;
+    }
+    .ctrl-room { color: #9ab0c5; font-weight: 700; white-space: nowrap; }
+    .ctrl-room b { color: #ffffff; font-family: monospace; letter-spacing: 0.08em; }
+    .ctrl-angles { font-family: monospace; font-weight: 700; color: #7ec8ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .ctrl-thumb-row {
+      display: grid; grid-template-columns: 1fr 1.15fr 0.92fr; gap: 5px;
+    }
+    .ctrl-big {
+      padding: 8px 5px; border-radius: 9px; border: 1px solid #324559; background: #192431;
+      color: #edf4fc; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 1px; cursor: pointer; text-align: center;
+      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+    }
+    .ctrl-big b { font-size: 11.5px; line-height: 1.15; }
+    .ctrl-big small { font-size: 9px; color: #9db3c8; line-height: 1.1; }
+    .ctrl-big.tare { background: #152b3e; border-color: #3872a3; }
+    .ctrl-big.tare.flash { background: #49b6ff; color: #08131c; }
+    .ctrl-big.clutch { background: #281c12; border-color: #825027; }
+    .ctrl-big.clutch.held { background: var(--marker-orange); border-color: var(--marker-orange); color: #1a0c02; }
+    .ctrl-big.clutch.held small { color: #361c05; }
+    .ctrl-big.lock-key { background: #292112; border-color: #8f6724; color: #ffe2a4; }
+    .ctrl-big.lock-key small { color: #d8b774; }
+    .ctrl-big.lock-key.ready-pulse { border-color: #ffbe4d; box-shadow: 0 0 0 1px rgba(255, 190, 77, 0.35); }
+
+    .ctrl-btn-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .ctrl-btn {
+      padding: 7px 2px; border-radius: 7px; border: 1px solid #2d3d4f; background: #16202b;
+      color: #dbe7f3; font: 700 10px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ctrl-btn.acc { background: #17334b; border-color: #3a80b8; color: #c2e5ff; }
+    .ctrl-btn.active { background: var(--marker-orange); border-color: var(--marker-orange); color: #190d03; }
+    .ctrl-btn.xr-on { background: #0f4438; border-color: #3ef095; color: #b7ffdf; }
+
+    /* WebXR ARCore 6-DoF Bar inside .ctrl-deck */
+    .ar-hud-panel {
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 6px; border-radius: 9px;
+      background: rgba(11, 27, 36, 0.92); border: 1px solid #3576a8;
+    }
+    .ar-hud-panel[hidden] { display: none !important; }
+    .ar-hud-status {
+      font: 700 10px/1.25 monospace; color: #9de2ff;
+    }
+    .ar-hud-btns {
+      display: grid; grid-template-columns: 1.5fr 0.85fr 0.6fr; gap: 5px;
+    }
+    .ar-hud-btn {
+      padding: 6px 6px; border-radius: 7px; border: 1px solid #3d7fb5;
+      background: #173750; color: #dff2ff; font: 700 10.5px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
+    }
+    .ar-hud-btn.prim { background: #ff8a3d; border-color: #ff8a3d; color: #1a0c02; }
+    .ar-hud-btn.done { background: #0e3a25; border-color: #3ef095; color: #8dffca; }
+
     .probe-orient-strip {
       flex: 0 0 auto;
       display: flex; align-items: center; justify-content: space-between;
-      padding: 3px 8px; border-radius: 7px;
+      padding: 2px 7px; border-radius: 6px;
       background: rgba(13, 19, 27, 0.86); border: 1px solid #263546;
-      font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em;
+      font-size: 9px; font-weight: 800; letter-spacing: 0.07em;
     }
     .probe-shell.body-grip .probe-orient-strip { flex-direction: row; }
     .probe-shell:not(.body-grip) .probe-orient-strip { flex-direction: row-reverse; }
     .orient-med { color: #8ba3bc; }
     .orient-lat { color: #ff9d5c; display: inline-flex; align-items: center; gap: 4px; }
 
-    /* Recessed Anti-Glare Optical Beacon Window */
+    /* Bottom-Flush Anti-Bloom Optical Beacon Window (~6mm from charging-port edge) */
     .probe-window {
       flex: 1 1 auto; min-height: 0;
-      background: linear-gradient(180deg, #0b1016 0%, #121a24 100%);
-      border: 1.5px solid #2b3b4e; border-radius: 16px;
-      padding: 7px;
-      display: flex; align-items: center; justify-content: center;
+      background: #080c11;
+      border: 1.5px solid #233242; border-bottom: 0;
+      border-radius: 14px 14px 0 0;
+      padding: 5px 5px 0 5px;
+      display: flex; align-items: flex-end; justify-content: center;
       position: relative; overflow: hidden;
-      box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.72);
     }
     .probe-beacon-card {
       height: 100%; max-height: 100%; max-width: 100%;
-      aspect-ratio: 8.4 / 19.4;
-      background: #ffffff; border-radius: 8px;
-      padding: 3px;
-      display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+      aspect-ratio: 8.4 / 19.2;
+      background: #d4dae0;
+      border: 2.5px solid #0b1016;
+      border-bottom-width: 1px;
+      border-radius: 7px 7px 2px 2px;
+      padding: 2px 2px 1px 2px;
+      display: flex; align-items: flex-end; justify-content: center;
+      align-self: flex-end; margin: 0;
     }
     .probe-beacon-card[hidden] { display: none !important; }
     .probe-beacon-card svg {
       width: 100%; height: 100%; display: block;
+    }
+
+    /* Live WebXR Reticle inside Camera Passthrough Window */
+    .xr-window-reticle {
+      position: absolute; inset: 10px;
+      border: 1.5px dashed rgba(94, 194, 255, 0.55); border-radius: 12px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+      pointer-events: none; text-align: center; padding: 10px;
+    }
+    .xr-window-reticle[hidden] { display: none !important; }
+    .xr-reticle-badge {
+      padding: 4px 10px; border-radius: 999px;
+      background: rgba(11, 16, 22, 0.85); border: 1px solid #5ec2ff;
+      color: #c9ecff; font: 800 10.5px/1.2 monospace;
     }
 
     /* Touch Gimbal Fallback inside Probe Window */
@@ -280,7 +375,7 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .touch-pad[hidden] { display: none !important; }
     .tp-grid {
-      width: min(60vw, 210px); height: min(60vw, 210px); border-radius: 50%;
+      width: min(56vw, 200px); height: min(56vw, 200px); border-radius: 50%;
       border: 1.5px dashed #3d5b7a; position: relative;
       display: flex; align-items: center; justify-content: center;
       background: radial-gradient(circle, #182738 0%, #0d141d 100%);
@@ -291,94 +386,34 @@ HTML_TEMPLATE = """<!doctype html>
     .tp-grid::before { width: 100%; height: 1px; }
     .tp-grid::after { width: 1px; height: 100%; }
     .tp-puck {
-      width: 36px; height: 36px; border-radius: 50%; background: var(--marker-orange);
+      width: 34px; height: 34px; border-radius: 50%; background: var(--marker-orange);
       box-shadow: 0 0 14px rgba(255, 138, 61, 0.65); border: 2px solid #fff3e8;
       position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
       pointer-events: none;
     }
-    .tp-caption { margin-top: 7px; font-size: 10px; color: #9ab2c9; text-align: center; line-height: 1.25; }
+    .tp-caption { margin-top: 6px; font-size: 10px; color: #9ab2c9; text-align: center; line-height: 1.25; }
 
-    /* Live Beam Inclinometer Bar */
-    .probe-inclinometer {
-      flex: 0 0 auto;
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      padding: 4px 9px; border-radius: 8px;
-      background: #0d131b; border: 1px solid #253445;
-      font-size: 10.5px;
-    }
-    .ctrl-room { color: #9ab0c5; font-weight: 700; }
-    .ctrl-room b { color: #ffffff; font-family: monospace; letter-spacing: 0.08em; }
-    .ctrl-angles { font-family: monospace; font-weight: 700; color: #7ec8ff; }
-
-    /* Sealed Medical Membrane Keypad */
-    .probe-keypad {
-      flex: 0 0 auto;
-      display: flex; flex-direction: column; gap: 6px;
-      transition: opacity 0.18s ease;
-    }
-    .probe-shell.is-locked .probe-keypad {
-      opacity: 0.25;
-      filter: saturate(0.5);
-    }
-    .ctrl-thumb-row {
-      display: grid; grid-template-columns: 1fr 1.15fr 0.92fr; gap: 6px;
-    }
-    .ctrl-big {
-      padding: 10px 6px; border-radius: 10px; border: 1px solid #324559; background: #192431;
-      color: #edf4fc; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 2px; cursor: pointer; text-align: center;
-      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
-    }
-    .ctrl-big b { font-size: 12px; line-height: 1.15; }
-    .ctrl-big small { font-size: 9.5px; color: #9db3c8; line-height: 1.1; }
-    .ctrl-big.tare { background: #152b3e; border-color: #3872a3; }
-    .ctrl-big.tare.flash { background: #49b6ff; color: #08131c; }
-    .ctrl-big.clutch { background: #281c12; border-color: #825027; }
-    .ctrl-big.clutch.held { background: var(--marker-orange); border-color: var(--marker-orange); color: #1a0c02; }
-    .ctrl-big.clutch.held small { color: #361c05; }
-    .ctrl-big.lock-key { background: #292112; border-color: #8f6724; color: #ffe2a4; }
-    .ctrl-big.lock-key small { color: #d8b774; }
-    .ctrl-big.lock-key.ready-pulse { border-color: #ffbe4d; box-shadow: 0 0 0 1px rgba(255, 190, 77, 0.35); }
-
-    .ctrl-btn-row { display: grid; grid-template-columns: 1.15fr 0.95fr 1fr 0.9fr; gap: 5px; }
-    .ctrl-btn {
-      padding: 8px 4px; border-radius: 8px; border: 1px solid #2d3d4f; background: #16202b;
-      color: #dbe7f3; font: 700 11px/1.1 Inter, system-ui, sans-serif; cursor: pointer;
-      white-space: nowrap;
-    }
-    .ctrl-btn.acc { background: #17334b; border-color: #3a80b8; color: #c2e5ff; }
-    .ctrl-btn.active { background: var(--marker-orange); border-color: var(--marker-orange); color: #190d03; }
-
-    /* 3. Bottom Curved Acoustic Lens / Footprint Contact Cap */
+    /* 3. Ultra-Slim Bottom Acoustic Contact Micro-Lip (~2mm so ID 1 sits ~6mm from physical skin edge) */
     .probe-footprint {
       flex: 0 0 auto;
-      background: linear-gradient(180deg, #162230 0%, #1e3348 52%, #294966 100%);
-      border-top: 2px solid #4d88b8;
-      border-radius: 18px 18px 0 0;
-      padding: 5px 10px calc(7px + env(safe-area-inset-bottom, 0px));
-      display: flex; flex-direction: column; align-items: center; gap: 2px;
-      box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.5);
+      background: linear-gradient(180deg, #162230 0%, #274764 100%);
+      border-top: 1.5px solid #4d88b8;
+      padding: 1px 6px calc(1px + env(safe-area-inset-bottom, 0px));
+      display: flex; align-items: center; justify-content: center;
       z-index: 5;
     }
-    .footprint-array-svg {
-      width: min(78vw, 270px); height: 15px; display: block;
-    }
     .footprint-title {
-      font: 900 10.5px/1.2 Inter, system-ui, sans-serif;
-      letter-spacing: 0.07em; color: #d6eeff; text-align: center;
-    }
-    .footprint-sub {
-      font: 600 9.5px/1.15 Inter, system-ui, sans-serif;
-      color: #9bc7e6; text-align: center;
+      font: 900 9px/1.15 Inter, system-ui, sans-serif;
+      letter-spacing: 0.06em; color: #d6eeff; text-align: center; white-space: nowrap;
     }
 
-    /* 4. Full-Screen Accidental-Touch Lock Shield */
+    /* 4. Top-Zone Accidental-Touch Lock Shield (1.2s Hold to Unlock — leaves bottom markers 100% clear) */
     .touch-lock-shield {
-      position: fixed; inset: 0; z-index: 45;
+      position: fixed; top: 0; left: 0; right: 0; height: 156px; z-index: 45;
       touch-action: none;
-      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-      padding: calc(7px + env(safe-area-inset-top, 0px)) 12px calc(78px + env(safe-area-inset-bottom, 0px));
-      background: linear-gradient(180deg, rgba(10, 14, 20, 0.98) 0%, rgba(10, 14, 20, 0.94) 56px, rgba(10, 14, 20, 0.0) 74px);
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 7px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+      background: linear-gradient(180deg, rgba(10, 14, 20, 0.96) 0%, rgba(10, 14, 20, 0.88) 82%, rgba(10, 14, 20, 0.0) 100%);
     }
     .touch-lock-shield[hidden] { display: none !important; }
     .unlock-pill {
@@ -399,16 +434,16 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .unlock-pill span { position: relative; z-index: 1; }
     .lock-footer-badge {
-      padding: 6px 14px; border-radius: 999px;
+      padding: 5px 12px; border-radius: 999px;
       background: rgba(11, 17, 24, 0.94); border: 1px solid #445a72;
-      color: #c2d7ec; font: 700 10.5px/1.2 Inter, system-ui, sans-serif;
+      color: #c2d7ec; font: 700 10px/1.2 Inter, system-ui, sans-serif;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
       pointer-events: none; white-space: nowrap;
     }
 
     /* Toast notification */
     .probe-toast {
-      position: fixed; left: 50%; top: 62px; transform: translateX(-50%);
+      position: fixed; left: 50%; top: 56px; transform: translateX(-50%);
       z-index: 60; padding: 7px 14px; border-radius: 999px;
       background: rgba(13, 24, 34, 0.95); border: 1px solid #3c78a8;
       color: #d8eeff; font: 700 11px/1.2 Inter, system-ui, sans-serif;
@@ -417,7 +452,7 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .probe-toast[hidden] { display: none !important; }
 
-    /* Camera QR Scanner Modal */
+    /* Camera QR & Printable Waistband Tag Modals */
     .qr-modal {
       position: fixed; inset: 0; z-index: 70; background: rgba(7, 11, 16, 0.95);
       display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 12px;
@@ -443,23 +478,25 @@ HTML_TEMPLATE = """<!doctype html>
       padding: 10px 20px; border-radius: 9px; border: 1px solid #3c4f63;
       background: #1b2632; color: #fff; font: 600 13px/1 Inter, system-ui, sans-serif; cursor: pointer;
     }
+    .tag-preview-card {
+      background: #ffffff; color: #111820; border-radius: 12px; padding: 14px; text-align: center;
+      display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 320px;
+    }
+    .tag-preview-card img, .tag-preview-card canvas {
+      width: 35mm; height: 35mm; border: 1px solid #334; display: block;
+    }
   </style>
 </head>
 <body>
   <div id="ctrlShell" class="probe-shell body-grip">
-    <!-- Top Strain-Relief Cable Boot & Status Collar -->
+    <!-- Top Status Collar (always reachable at top edge) -->
     <header class="probe-collar">
-      <div class="cable-neck" aria-hidden="true">
-        <span>▲ CABLE END</span>
-        <span class="cable-ribs"></span>
-        <span>C5-2 SMART USG</span>
-      </div>
       <div class="collar-bar">
         <h1 class="probe-model-title">🩺 USG Probe</h1>
         <div class="collar-pills">
           <button id="awakeBtn" type="button" class="awake-pill" title="Keep screen awake & boost optical contrast">☀ Awake</button>
           <button id="ctrlLinkBadge" type="button" class="ctrl-pill" title="Tap to show/hide laptop pairing">Link: Pair ▾</button>
-          <button id="topLockBtn" type="button" class="collar-lock-btn" title="Lock screen against accidental touch">🔒</button>
+          <button id="topLockBtn" type="button" class="collar-lock-btn" title="Lock controls against accidental touch">🔒</button>
         </div>
       </div>
       <div id="pairControls" class="pair-controls">
@@ -467,43 +504,25 @@ HTML_TEMPLATE = """<!doctype html>
         <input id="roomInput" class="room-inp" type="text" maxlength="24" placeholder="ROOM CODE" aria-label="4-letter Laptop Room Code" />
         <button id="linkRoomBtn" type="button" class="link-btn">🔗 Link</button>
       </div>
-      <div id="pairNote" class="pair-note">On computer (<b>Phone &amp; Vision</b> tab), click <b>QR code</b> to enlarge, then tap <b>📷 Scan Laptop QR</b> or enter the 4-letter Room Code.</div>
+      <div id="pairNote" class="pair-note">On laptop (<b>Phone &amp; Vision</b> tab), click QR to enlarge, then tap <b>📷 Scan Laptop QR</b> or enter the 4-letter Room Code.</div>
     </header>
 
     <!-- Sculpted Transducer Housing -->
     <div class="probe-body">
-      <!-- Physical Orientation Marker Edge (matches orange marker dot on US screen) -->
       <aside class="probe-marker-rail" aria-label="Physical lateral probe orientation marker ridge">
         <span class="marker-led" aria-hidden="true"></span>
         <span class="marker-rail-text">● MARKER · LATERAL</span>
         <span class="marker-notch-bump" title="Physical Transducer Orientation Notch (Lateral)" aria-hidden="true"></span>
       </aside>
 
-      <!-- Center Probe Face: Optical Fiducial Window + Inclinometer + Membrane Switches -->
+      <!-- Flipped Ergonomic Face: Thumb Controls Deck on TOP -> Soft-White Markers Flush at BOTTOM -->
       <main class="probe-face">
-        <div class="probe-orient-strip">
-          <span class="orient-med">◀ MEDIAL SIDE</span>
-          <span class="orient-lat">ORANGE NOTCH = LATERAL ● ▶</span>
-        </div>
+        <section id="ctrlDeck" class="ctrl-deck" aria-label="Transducer membrane controls">
+          <div class="probe-inclinometer">
+            <span class="ctrl-room">ROOM <b id="roomLabel">----</b></span>
+            <span id="ctrlImuReadout" class="ctrl-angles">IMU Starting…</span>
+          </div>
 
-        <div class="probe-window">
-          <section id="markerStage" class="probe-beacon-card" aria-label="Optical tracking fiducial beacon">
-            __DUAL_MARKER_SVG__
-          </section>
-          <section id="touchStage" class="touch-pad" hidden aria-label="Touch Tilt and Rotate Gimbal">
-            <div id="tpGrid" class="tp-grid">
-              <div id="tpPuck" class="tp-puck"></div>
-            </div>
-            <div class="tp-caption">Drag horizontally: <b>Rotate (±95°)</b> · Vertically: <b>Tilt (±42°)</b><br/><small>Double-tap pad to center 0°</small></div>
-          </section>
-        </div>
-
-        <div class="probe-inclinometer">
-          <span class="ctrl-room">ROOM <b id="roomLabel">----</b></span>
-          <span id="ctrlImuReadout" class="ctrl-angles">IMU Ready</span>
-        </div>
-
-        <section class="probe-keypad" aria-label="Transducer membrane controls">
           <div class="ctrl-thumb-row">
             <button id="ctrlTareBtn" type="button" class="ctrl-big tare">
               <b>🎯 TARE</b>
@@ -518,16 +537,47 @@ HTML_TEMPLATE = """<!doctype html>
               <small>Touch shield</small>
             </button>
           </div>
+
           <div class="ctrl-btn-row">
             <button id="ctrlGyroBtn" type="button" class="ctrl-btn acc">🧭 Gyro</button>
             <button id="ctrlFreezeBtn" type="button" class="ctrl-btn">❄ Freeze</button>
             <button id="ctrlGripBtn" type="button" class="ctrl-btn">🩺 Body</button>
+            <button id="ctrlArBtn" type="button" class="ctrl-btn" title="S25 Chrome WebXR ARCore 6-DoF Mode (no laptop webcam needed)">🚀 6-DoF AR</button>
             <button id="ctrlPadBtn" type="button" class="ctrl-btn">👆 Gimbal</button>
           </div>
+
+          <div id="arHudPanel" class="ar-hud-panel" hidden>
+            <div id="arStatusText" class="ar-hud-status">ARCore Ready · Press bottom edge to Right ASIS (Tap 1)</div>
+            <div class="ar-hud-btns">
+              <button id="arCalBtn" type="button" class="ar-hud-btn prim">📍 Tap 1: Right ASIS</button>
+              <button id="arTagPrintBtn" type="button" class="ar-hud-btn">🏷 3.5cm Tag</button>
+              <button id="arExitBtn" type="button" class="ar-hud-btn">✕ Exit</button>
+            </div>
+          </div>
         </section>
+
+        <div class="probe-orient-strip">
+          <span class="orient-med">◀ MEDIAL SIDE</span>
+          <span class="orient-lat">ORANGE NOTCH = LATERAL ● ▶</span>
+        </div>
+
+        <div class="probe-window">
+          <section id="markerStage" class="probe-beacon-card" aria-label="Anti-bloom optical tracking fiducial beacon">
+            __DUAL_MARKER_SVG__
+          </section>
+          <div id="xrReticle" class="xr-window-reticle" hidden>
+            <div id="xrReticleBadge" class="xr-reticle-badge">🚀 WebXR ARCore 6-DoF Streaming</div>
+            <div id="xrReticleCoords" class="xr-reticle-badge">Tap 1 Right ASIS → Tap 2 Pubis, or aim at 3.5cm Waistband Tag</div>
+          </div>
+          <section id="touchStage" class="touch-pad" hidden aria-label="Touch Tilt and Rotate Gimbal">
+            <div id="tpGrid" class="tp-grid">
+              <div id="tpPuck" class="tp-puck"></div>
+            </div>
+            <div class="tp-caption">Drag horizontally: <b>Rotate (±95°)</b> · Vertically: <b>Tilt (±42°)</b><br/><small>Double-tap pad to center 0°</small></div>
+          </section>
+        </div>
       </main>
 
-      <!-- Opposing Molded Rubberized Grip Ribs -->
       <aside class="probe-grip-rail" aria-hidden="true">
         <span class="grip-rib"></span>
         <span class="grip-rib"></span>
@@ -537,31 +587,19 @@ HTML_TEMPLATE = """<!doctype html>
       </aside>
     </div>
 
-    <!-- Bottom Curved Acoustic Lens / Piezoelectric Footprint -->
+    <!-- Slim Bottom Charging-Port Contact Lip (keeps ID 1 within ~6mm of actual hip skin) -->
     <footer id="ctrlBodyBanner" class="probe-footprint" aria-label="Acoustic lens footprint contact edge">
-      <svg class="footprint-array-svg" viewBox="0 0 240 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <path d="M16 3 C72 13, 168 13, 224 3" stroke="#8fd4ff" stroke-width="2.2" stroke-linecap="round"/>
-        <path d="M46 7 C92 15, 148 15, 194 7" stroke="rgba(143,212,255,0.48)" stroke-width="1.4" stroke-dasharray="4 3" stroke-linecap="round"/>
-        <line x1="60" y1="3" x2="60" y2="9" stroke="#bde6ff" stroke-width="1.4"/>
-        <line x1="84" y1="4" x2="84" y2="11" stroke="#bde6ff" stroke-width="1.4"/>
-        <line x1="108" y1="5" x2="108" y2="12" stroke="#bde6ff" stroke-width="1.4"/>
-        <line x1="120" y1="5" x2="120" y2="13" stroke="#ff9d5c" stroke-width="2"/>
-        <line x1="132" y1="5" x2="132" y2="12" stroke="#bde6ff" stroke-width="1.4"/>
-        <line x1="156" y1="4" x2="156" y2="11" stroke="#bde6ff" stroke-width="1.4"/>
-        <line x1="180" y1="3" x2="180" y2="9" stroke="#bde6ff" stroke-width="1.4"/>
-      </svg>
-      <div class="footprint-title">▼ ACOUSTIC FOOTPRINT · PRESS THIS EDGE ONTO RIGHT HIP ▼</div>
-      <div class="footprint-sub">Keep Screen Facing Up / Toward Webcam · No Screen Timeout</div>
+      <div class="footprint-title">▼ ACOUSTIC FOOTPRINT · PRESS EDGE ONTO RIGHT HIP ▼</div>
     </footer>
   </div>
 
-  <!-- Accidental-Touch Lock Shield (1.2s Hold to Unlock) -->
+  <!-- Top-Zone Accidental-Touch Lock Shield (1.2s Hold to Unlock) -->
   <div id="touchLockShield" class="touch-lock-shield" hidden>
     <button id="unlockHoldBtn" type="button" class="unlock-pill">
       <div id="unlockFill" class="unlock-fill"></div>
       <span id="unlockLabel">🔒 TOUCH LOCKED · Hold 1.2s to Unlock</span>
     </button>
-    <div class="lock-footer-badge">🔒 Keypad Locked · 60 Hz Gyro + Optical Beacon Active</div>
+    <div class="lock-footer-badge">🔒 Top Keypad Locked · Bottom Markers Clear</div>
   </div>
 
   <div id="probeToast" class="probe-toast" hidden></div>
@@ -580,7 +618,18 @@ HTML_TEMPLATE = """<!doctype html>
     </div>
   </div>
 
-  <!-- Hidden silent NoSleep media element preventing mobile OS screen dimming/timeout -->
+  <!-- Printable 3.5cm Waistband AR Tag Modal (Mode B Moving Hips) -->
+  <div id="arTagModal" class="qr-modal" hidden>
+    <div class="tag-preview-card">
+      <b>Mode B: 3.5 cm Pelvis Waistband Tag</b>
+      <div id="arTagCanvasHost"></div>
+      <small>Print at 100% scale (3.5 cm × 3.5 cm) and clip to your waistband ~4.5 cm above Right ASIS for moving-hip ARCore 6-DoF tracking.</small>
+    </div>
+    <div class="qr-actions">
+      <button id="arTagCloseBtn" type="button" class="qr-close">✕ Close</button>
+    </div>
+  </div>
+
   <video id="noSleepVideo" playsinline muted loop style="position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;left:-10px;top:-10px"></video>
 
   <script>__JSQR_MIN__</script>
@@ -616,7 +665,6 @@ HTML_TEMPLATE = """<!doctype html>
     }
 
     // Exact W3C DeviceOrientation ZXY quaternion matching THREE.Euler(beta, gamma, alpha, 'ZXY')
-    // DO NOT ALTER: user verified panning and tilting action works well.
     function w3cEulerToQuat(alphaDeg, betaDeg, gammaDeg) {
       var d2r = Math.PI / 180;
       var x = (betaDeg || 0) * d2r * 0.5;
@@ -631,6 +679,110 @@ HTML_TEMPLATE = """<!doctype html>
       var qw = cx * cy * cz - sx * sy * sz;
       var len = Math.hypot(qx, qy, qz, qw) || 1;
       return [qx / len, qy / len, qz / len, qw / len];
+    }
+
+    function rotateVecByQuat(v, q) {
+      var x = v[0], y = v[1], z = v[2];
+      var qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+      var ix = qw * x + qy * z - qz * y;
+      var iy = qw * y + qz * x - qx * z;
+      var iz = qw * z + qx * y - qy * x;
+      var iw = -qx * x - qy * y - qz * z;
+      return [
+        ix * qw + iw * -qx + iy * -qz - iz * -qy,
+        iy * qw + iw * -qy + iz * -qx - ix * -qz,
+        iz * qw + iw * -qz + ix * -qy - iy * -qx
+      ];
+    }
+
+    function quatConj(q) {
+      return [-q[0], -q[1], -q[2], q[3]];
+    }
+
+    function quatMul(a, b) {
+      return [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+      ];
+    }
+
+    function normVec3(v) {
+      var l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    }
+
+    // Feature-rich asymmetrical 3.5 cm Waistband ARCore tracking image (512x512, deterministic PRNG)
+    function buildWaistbandTagCanvas(sz) {
+      var c = document.createElement("canvas");
+      c.width = sz;
+      c.height = sz;
+      var ctx = c.getContext("2d");
+      ctx.fillStyle = "#d4dae0";
+      ctx.fillRect(0, 0, sz, sz);
+      var m = Math.round(sz * 0.06);
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = Math.max(3, Math.round(sz * 0.025));
+      ctx.strokeRect(m, m, sz - 2 * m, sz - 2 * m);
+
+      var cornerSz = Math.round(sz * 0.14);
+      var drawCorner = function (cx, cy, filled) {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(cx, cy, cornerSz, cornerSz);
+        ctx.fillStyle = "#d4dae0";
+        ctx.fillRect(cx + Math.round(cornerSz * 0.24), cy + Math.round(cornerSz * 0.24), Math.round(cornerSz * 0.52), Math.round(cornerSz * 0.52));
+        if (filled) {
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(cx + Math.round(cornerSz * 0.4), cy + Math.round(cornerSz * 0.4), Math.round(cornerSz * 0.2), Math.round(cornerSz * 0.2));
+        }
+      };
+      drawCorner(m * 1.6, m * 1.6, true);
+      drawCorner(sz - m * 1.6 - cornerSz, m * 1.6, true);
+      drawCorner(m * 1.6, sz - m * 1.6 - cornerSz, false);
+      drawCorner(sz - m * 1.6 - cornerSz, sz - m * 1.6 - cornerSz, true);
+
+      // Top orientation chevron so rotational orientation is unmistakable
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.moveTo(sz * 0.5, m * 1.5);
+      ctx.lineTo(sz * 0.56, m * 3.1);
+      ctx.lineTo(sz * 0.44, m * 3.1);
+      ctx.closePath();
+      ctx.fill();
+
+      // Asymmetric deterministic feature constellation for ARCore image-tracking
+      var seed = 0x53503235;
+      var rnd = function () {
+        seed = (seed + 0x6D2B79F5) | 0;
+        var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      var g0 = Math.round(sz * 0.25);
+      var gSpan = Math.round(sz * 0.5);
+      var cell = Math.floor(gSpan / 8);
+      for (var r = 0; r < 8; r++) {
+        for (var col = 0; col < 8; col++) {
+          if (rnd() > 0.46) {
+            ctx.fillStyle = "#000000";
+            var px = g0 + col * cell;
+            var py = g0 + r * cell;
+            if ((r + col) % 3 === 0) {
+              ctx.beginPath();
+              ctx.moveTo(px + cell * 0.5, py + 1);
+              ctx.lineTo(px + cell - 1, py + cell * 0.5);
+              ctx.lineTo(px + cell * 0.5, py + cell - 1);
+              ctx.lineTo(px + 1, py + cell * 0.5);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.fillRect(px + 1, py + 1, cell - 2, cell - 2);
+            }
+          }
+        }
+      }
+      return c;
     }
 
     var shellEl = document.getElementById("ctrlShell");
@@ -651,10 +803,22 @@ HTML_TEMPLATE = """<!doctype html>
     var gyroBtn = document.getElementById("ctrlGyroBtn");
     var gripBtn = document.getElementById("ctrlGripBtn");
     var padBtn = document.getElementById("ctrlPadBtn");
+    var arBtn = document.getElementById("ctrlArBtn");
     var freezeBtn = document.getElementById("ctrlFreezeBtn");
     var tareBtn = document.getElementById("ctrlTareBtn");
     var clutchBtn = document.getElementById("ctrlClutchBtn");
     var lockBtn = document.getElementById("ctrlLockBtn");
+    var arHudPanel = document.getElementById("arHudPanel");
+    var arStatusText = document.getElementById("arStatusText");
+    var arCalBtn = document.getElementById("arCalBtn");
+    var arTagPrintBtn = document.getElementById("arTagPrintBtn");
+    var arExitBtn = document.getElementById("arExitBtn");
+    var arTagModal = document.getElementById("arTagModal");
+    var arTagCanvasHost = document.getElementById("arTagCanvasHost");
+    var arTagCloseBtn = document.getElementById("arTagCloseBtn");
+    var xrReticle = document.getElementById("xrReticle");
+    var xrReticleBadge = document.getElementById("xrReticleBadge");
+    var xrReticleCoords = document.getElementById("xrReticleCoords");
     var touchLockShield = document.getElementById("touchLockShield");
     var unlockHoldBtn = document.getElementById("unlockHoldBtn");
     var unlockFill = document.getElementById("unlockFill");
@@ -680,6 +844,7 @@ HTML_TEMPLATE = """<!doctype html>
     var quat = [0, 0, 0, 1];
     var gyroActive = false;
     var padActive = false;
+    var sensorSource = "idle";
     var touchLocked = false;
     var wakeLocked = false;
     var noSleepActive = false;
@@ -691,6 +856,23 @@ HTML_TEMPLATE = """<!doctype html>
     var connectingRtc = false;
     var bc = null;
     var toastTimer = null;
+
+    var xrState = {
+      active: false,
+      session: null,
+      refSpace: null,
+      calStep: 0,
+      tap1Asis: null,
+      tap1Ant: null,
+      tap2Pubis: null,
+      antHint: null,
+      asisInTag: null,
+      latestTipLocal: [0, 0, -0.35],
+      latestNegBeamLocal: [0, 0, 1],
+      latestTipInTag: null,
+      latestTagTracked: false,
+      activePayload: null
+    };
 
     function showToast(msg, ms) {
       if (toastTimer) clearTimeout(toastTimer);
@@ -754,7 +936,6 @@ HTML_TEMPLATE = """<!doctype html>
       ensureNoSleepStream();
     }
 
-    // Request wake lock immediately on boot, on any touch/click, on tab return, and via 4s watchdog
     requestWakeLock();
     document.addEventListener("pointerdown", keepScreenAwakeGesture, { passive: true });
     document.addEventListener("touchstart", keepScreenAwakeGesture, { passive: true });
@@ -783,10 +964,10 @@ HTML_TEMPLATE = """<!doctype html>
         document.exitFullscreen().catch(function () {});
       }
       updateAwakeUI();
-      showToast("☀ Screen Wake Locked (No Timeout) · Set Phone Brightness 100%", 2800);
+      showToast("☀ Screen Wake Locked · Anti-Bloom #d4dae0 Active", 2600);
     };
 
-    /* ---------------- Accidental-Touch Lock Shield (1.2s Hold to Unlock) ---------------- */
+    /* ---------------- Accidental-Touch Lock Shield (Top Zone Only, 1.2s Hold to Unlock) ---------------- */
     var HOLD_UNLOCK_MS = 1200;
     var holdStartMs = 0;
     var holdRaf = 0;
@@ -834,7 +1015,6 @@ HTML_TEMPLATE = """<!doctype html>
       holdRaf = requestAnimationFrame(stepUnlockHold);
     }
 
-    // Absorb all accidental touches anywhere on the shield
     ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend", "click"].forEach(function (evName) {
       touchLockShield.addEventListener(evName, function (e) {
         if (e.target === unlockHoldBtn || unlockHoldBtn.contains(e.target)) return;
@@ -865,7 +1045,7 @@ HTML_TEMPLATE = """<!doctype html>
     lockBtn.onclick = function () { setTouchLocked(true); };
     topLockBtn.onclick = function () { setTouchLocked(true); };
 
-    /* ---------------- Room & WebRTC Connection (Zero-Timeout Keepalive) ---------------- */
+    /* ---------------- Room & WebRTC Connection ---------------- */
     function syncRoomChannel(newRoom) {
       room = (newRoom || "LINK").toUpperCase();
       roomLabel.textContent = room;
@@ -944,11 +1124,9 @@ HTML_TEMPLATE = """<!doctype html>
           if (!isAutoRetry && navigator.vibrate) navigator.vibrate(40);
           updateLinkBadge();
           emitPacket(true);
-          if (!isAutoRetry) showToast("✅ Probe Linked · Tap 🔒 LOCK before scanning", 2800);
+          if (!isAutoRetry) showToast("✅ Probe Linked · Tap 🔒 LOCK before scanning", 2600);
         });
-        conn.on("data", function () {
-          updateLinkBadge();
-        });
+        conn.on("data", function () { updateLinkBadge(); });
         conn.on("close", function () {
           connectingRtc = false;
           if (rtcConn === conn) rtcConn = null;
@@ -961,15 +1139,12 @@ HTML_TEMPLATE = """<!doctype html>
       });
       p.on("error", function (err) {
         connectingRtc = false;
-        var msg = (err && err.type === "peer-unavailable")
-          ? "Room " + room + " waiting…"
-          : "Signal retry…";
+        var msg = (err && err.type === "peer-unavailable") ? ("Room " + room + " waiting…") : "Signal retry…";
         updateLinkBadge(msg, true);
         if (!isAutoRetry) setPairDrawerCollapsed(false);
       });
     }
 
-    // Automatic zero-timeout connection watchdog & keepalive ping
     setInterval(function () {
       if (rtcConn && rtcConn.open) {
         try { rtcConn.send({ type: "ping", t: Date.now() }); } catch (e) {}
@@ -995,7 +1170,7 @@ HTML_TEMPLATE = """<!doctype html>
       if (e.key === "Enter") { e.preventDefault(); linkRoomBtn.click(); }
     });
 
-    /* ---------------- Multi-Scale Camera QR Scanner (Native BarcodeDetector + jsQR Crops) ---------------- */
+    /* ---------------- Multi-Scale Camera QR Scanner ---------------- */
     var qrStream = null;
     var qrTimer = null;
     var qrBusy = false;
@@ -1045,7 +1220,6 @@ HTML_TEMPLATE = """<!doctype html>
     function decodeQrImageSource(imgEl) {
       var nw = imgEl.naturalWidth || imgEl.videoWidth || imgEl.width || 640;
       var nh = imgEl.naturalHeight || imgEl.videoHeight || imgEl.height || 480;
-      // 1. Center-reticle crops (decodes small laptop sidebar QR codes inside wide-angle phone shots)
       var crops = [0.46, 0.28];
       for (var ci = 0; ci < crops.length; ci++) {
         var frac = crops[ci];
@@ -1057,7 +1231,6 @@ HTML_TEMPLATE = """<!doctype html>
           if (runJsQrOnRegion(imgEl, sx, sy, side, side, outSide, outSide)) return true;
         }
       }
-      // 2. Full-frame multi-resolution passes
       var widths = [640, 1024];
       for (var wi = 0; wi < widths.length; wi++) {
         var w = Math.min(nw, widths[wi]);
@@ -1111,11 +1284,7 @@ HTML_TEMPLATE = """<!doctype html>
       }
       try {
         qrStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false
         });
         qrVideo.srcObject = qrStream;
@@ -1127,7 +1296,6 @@ HTML_TEMPLATE = """<!doctype html>
           qrBusy = true;
           tickCount++;
           try {
-            // 1. Hardware-accelerated OS BarcodeDetector when supported
             if (nativeBarcodeDetector) {
               try {
                 var found = await nativeBarcodeDetector.detect(qrVideo);
@@ -1138,7 +1306,6 @@ HTML_TEMPLATE = """<!doctype html>
               } catch (e) {}
             }
             var vw = qrVideo.videoWidth, vh = qrVideo.videoHeight;
-            // 2. Native-resolution 1:1 center-reticle crop (eliminates wide-angle downscale blur!)
             var cropSide = Math.round(Math.min(vw, vh) * 0.52);
             var sx = Math.round((vw - cropSide) * 0.5);
             var sy = Math.round((vh - cropSide) * 0.5);
@@ -1146,7 +1313,6 @@ HTML_TEMPLATE = """<!doctype html>
               qrBusy = false;
               return;
             }
-            // 3. Full-frame 640px fallback on alternate ticks
             if ((tickCount & 1) === 0) {
               var fw = Math.min(640, vw);
               var fh = Math.max(240, Math.round(fw * vh / vw));
@@ -1177,9 +1343,13 @@ HTML_TEMPLATE = """<!doctype html>
         clutch: clutch,
         tareSeq: tareSeq,
         freeze: freeze,
+        sensor: sensorSource,
         seq: seq,
         t: Date.now()
       };
+      if (xrState.active && xrState.activePayload) {
+        pkt.xr = xrState.activePayload;
+      }
       if (bc) { try { bc.postMessage(pkt); } catch (e) {} }
       if (rtcConn && rtcConn.open) { try { rtcConn.send(pkt); } catch (e) {} }
       if (serverRelayAvailable && (!posting || force) && room) {
@@ -1193,6 +1363,22 @@ HTML_TEMPLATE = """<!doctype html>
       }
     }
 
+    /* ---------------- Priority 2: Primary RelativeOrientationSensor ('screen', 60Hz) + deviceorientation fallback ---------------- */
+    var relSensor = null;
+    var relSensorGotReading = false;
+    var doeAttached = false;
+
+    function updateReadoutFromQuat(q) {
+      var qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+      var vNegXz = -2 * (qx * qz + qw * qy);
+      var vScreenZ = 1 - 2 * (qx * qx + qy * qy);
+      var vBeamZ = -(2 * (qy * qz - qw * qx));
+      var r2d = 180 / Math.PI;
+      var rotDeg = -Math.atan2(vNegXz, vScreenZ) * r2d;
+      var tiltDeg = Math.asin(Math.max(-0.99, Math.min(0.99, vBeamZ))) * r2d;
+      imuReadout.textContent = "ROT " + rotDeg.toFixed(0) + "° · TILT " + tiltDeg.toFixed(0) + "°";
+    }
+
     function applyEulerOrientation(alpha, beta, gamma) {
       quat = w3cEulerToQuat(alpha, beta, gamma);
       imuReadout.textContent = "ROT " + gamma.toFixed(0) + "° · TILT " + beta.toFixed(0) + "°";
@@ -1200,33 +1386,61 @@ HTML_TEMPLATE = """<!doctype html>
     }
 
     function onDeviceOrientation(ev) {
+      if (relSensorGotReading || xrState.active) return;
       if (ev.alpha === null && ev.beta === null && ev.gamma === null) return;
       gyroActive = true;
+      sensorSource = "deviceorientation";
       gyroBtn.textContent = "✅ Gyro";
       gyroBtn.classList.add("active");
       applyEulerOrientation(ev.alpha || 0, ev.beta == null ? 0 : ev.beta, ev.gamma || 0);
     }
 
-    var relSensor = null;
-    function tryStartGenericSensor() {
-      if (relSensor || typeof window.RelativeOrientationSensor !== "function") return;
-      try {
-        relSensor = new window.RelativeOrientationSensor({ frequency: 60, referenceFrame: "device" });
-        relSensor.addEventListener("reading", function () {
-          var q = relSensor && relSensor.quaternion;
-          if (!q || q.length < 4) return;
-          gyroActive = true;
-          gyroBtn.textContent = "✅ Gyro";
-          gyroBtn.classList.add("active");
-          quat = [q[0], q[1], q[2], q[3]];
-          imuReadout.textContent = "60 Hz Gyro Active";
-          emitPacket(false);
-        });
-        relSensor.addEventListener("error", function () { relSensor = null; });
-        relSensor.start();
-      } catch (e) {
-        relSensor = null;
+    function attachDeviceOrientationFallback() {
+      if (doeAttached || relSensorGotReading) return;
+      doeAttached = true;
+      window.addEventListener("deviceorientation", onDeviceOrientation);
+    }
+
+    function startPrimaryOrientationSensor() {
+      if (relSensor) {
+        if (!relSensorGotReading) attachDeviceOrientationFallback();
+        return;
       }
+      if (typeof window.RelativeOrientationSensor === "function") {
+        try {
+          relSensor = new window.RelativeOrientationSensor({ frequency: 60, referenceFrame: "screen" });
+          relSensor.addEventListener("reading", function () {
+            if (xrState.active) return;
+            var q = relSensor && relSensor.quaternion;
+            if (!q || q.length < 4) return;
+            var len = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+            quat = [q[0] / len, q[1] / len, q[2] / len, q[3] / len];
+            relSensorGotReading = true;
+            gyroActive = true;
+            sensorSource = "rel-sensor";
+            if (doeAttached) {
+              window.removeEventListener("deviceorientation", onDeviceOrientation);
+              doeAttached = false;
+            }
+            gyroBtn.textContent = "✅ 60Hz IMU";
+            gyroBtn.classList.add("active");
+            updateReadoutFromQuat(quat);
+            emitPacket(false);
+          });
+          relSensor.addEventListener("error", function () {
+            relSensor = null;
+            attachDeviceOrientationFallback();
+          });
+          relSensor.start();
+          setTimeout(function () {
+            if (!relSensorGotReading) attachDeviceOrientationFallback();
+          }, 450);
+          return;
+        } catch (e) {
+          relSensor = null;
+        }
+      }
+      attachDeviceOrientationFallback();
     }
 
     gyroBtn.onclick = async function () {
@@ -1246,17 +1460,16 @@ HTML_TEMPLATE = """<!doctype html>
             return;
           }
         }
-        window.addEventListener("deviceorientation", onDeviceOrientation);
         gyroBtn.textContent = "✅ Gyro";
         gyroBtn.classList.add("active");
+        startPrimaryOrientationSensor();
         emitPacket(true);
-        setTimeout(function () { if (!gyroActive) tryStartGenericSensor(); }, 650);
         setTimeout(function () {
-          if (!gyroActive) {
+          if (!gyroActive && !xrState.active) {
             imuReadout.textContent = "Motion Off · Gimbal On";
             setPadVisible(true);
           }
-        }, 1400);
+        }, 1200);
       } catch (err) {
         imuReadout.textContent = "Needs HTTPS · Gimbal On";
         setPadVisible(true);
@@ -1264,15 +1477,254 @@ HTML_TEMPLATE = """<!doctype html>
     };
 
     if (window.isSecureContext && typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission !== "function") {
-      window.addEventListener("deviceorientation", onDeviceOrientation);
+      startPrimaryOrientationSensor();
     }
+
+    /* ---------------- Priority 4: S25 Chrome WebXR ARCore 6-DoF Mode ---------------- */
+    var xrGlCanvas = null;
+    var xrGl = null;
+
+    function updateXrUiState(on) {
+      xrState.active = on;
+      shellEl.classList.toggle("xr-active", on);
+      arBtn.classList.toggle("xr-on", on);
+      arBtn.textContent = on ? "🚀 AR ON" : "🚀 6-DoF AR";
+      arHudPanel.hidden = !on;
+      xrReticle.hidden = !on;
+      markerStage.hidden = on || padActive;
+      if (!on) {
+        xrState.activePayload = null;
+        xrState.calStep = 0;
+        arCalBtn.textContent = "📍 Tap 1: Right ASIS";
+        arCalBtn.className = "ar-hud-btn prim";
+        if (relSensorGotReading) sensorSource = "rel-sensor";
+        else if (gyroActive) sensorSource = "deviceorientation";
+      }
+    }
+
+    function stopXrSession() {
+      var s = xrState.session;
+      xrState.session = null;
+      xrState.refSpace = null;
+      updateXrUiState(false);
+      if (s && typeof s.end === "function") {
+        s.end().catch(function () {});
+      }
+    }
+
+    function handleXrCalTap() {
+      if (xrState.calStep === 0 || xrState.calStep >= 2) {
+        xrState.tap1Asis = xrState.latestTipLocal ? xrState.latestTipLocal.slice() : [0, 0, -0.35];
+        xrState.tap1Ant = xrState.latestNegBeamLocal ? xrState.latestNegBeamLocal.slice() : [0, 0, 1];
+        xrState.tap2Pubis = null;
+        if (xrState.latestTipInTag) xrState.asisInTag = xrState.latestTipInTag.slice();
+        xrState.calStep = 1;
+        arCalBtn.textContent = "📍 Tap 2: Pubis";
+        arCalBtn.className = "ar-hud-btn prim";
+        arStatusText.textContent = "ASIS locked · Now press edge to Pubis & tap Tap 2";
+        if (navigator.vibrate) navigator.vibrate(30);
+      } else if (xrState.calStep === 1) {
+        xrState.tap2Pubis = xrState.latestTipLocal ? xrState.latestTipLocal.slice() : [0.12, -0.09, -0.35];
+        var ant2 = xrState.latestNegBeamLocal || [0, 0, 1];
+        var ant1 = xrState.tap1Ant || [0, 0, 1];
+        xrState.antHint = normVec3([ant1[0] + ant2[0], ant1[1] + ant2[1], ant1[2] + ant2[2]]);
+        xrState.calStep = 2;
+        arCalBtn.textContent = "↺ Re-Tap ASIS→Pubis";
+        arCalBtn.className = "ar-hud-btn done";
+        arStatusText.textContent = "Mode A Calibrated ✓ · Scan freely anywhere (even posterior PHPN!)";
+        if (navigator.vibrate) navigator.vibrate([25, 35, 25]);
+      }
+      if (xrState.active) {
+        xrState.activePayload = {
+          mode: xrState.latestTagTracked ? "waist_tag" : "asis_pubis",
+          tip: xrState.latestTagTracked && xrState.latestTipInTag ? xrState.latestTipInTag : xrState.latestTipLocal,
+          q: quat.slice(),
+          asis: xrState.latestTagTracked ? xrState.asisInTag : xrState.tap1Asis,
+          pubis: xrState.tap2Pubis,
+          antHint: xrState.antHint,
+          tagTracked: xrState.latestTagTracked
+        };
+        emitPacket(true);
+      }
+    }
+
+    function onXrFrame(t, frame) {
+      var session = xrState.session;
+      if (!session) return;
+      session.requestAnimationFrame(onXrFrame);
+
+      if (xrGl && session.renderState && session.renderState.baseLayer) {
+        xrGl.bindFramebuffer(xrGl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
+        xrGl.clearColor(0, 0, 0, 0);
+        xrGl.clear(xrGl.COLOR_BUFFER_BIT);
+      }
+
+      if (!xrState.refSpace) return;
+      var vp = frame.getViewerPose(xrState.refSpace);
+      if (!vp || !vp.transform) return;
+
+      var pos = vp.transform.position;
+      var ori = vp.transform.orientation;
+      var pCam = [pos.x, pos.y, pos.z];
+      var qCam = [ori.x, ori.y, ori.z, ori.w];
+
+      // Bottom charging-port contact point relative to S25 camera rig (~11.8 cm down)
+      var lever = rotateVecByQuat([0.012, -0.118, 0.004], qCam);
+      var tipLocal = [pCam[0] + lever[0], pCam[1] + lever[1], pCam[2] + lever[2]];
+      var negBeamLocal = rotateVecByQuat([0, 1, 0], qCam);
+      xrState.latestTipLocal = tipLocal;
+      xrState.latestNegBeamLocal = negBeamLocal;
+
+      var usedTag = false;
+      if (typeof frame.getImageTrackingResults === "function") {
+        try {
+          var results = frame.getImageTrackingResults();
+          if (results && results.length > 0 && results[0] && (results[0].trackingState === "tracked" || results[0].trackingState === "emulated")) {
+            var tagPose = frame.getPose(results[0].imageSpace, xrState.refSpace);
+            if (tagPose && tagPose.transform) {
+              var tp = tagPose.transform.position;
+              var tq = tagPose.transform.orientation;
+              var qTag = [tq.x, tq.y, tq.z, tq.w];
+              var qTagConj = quatConj(qTag);
+              var relPos = rotateVecByQuat([tipLocal[0] - tp.x, tipLocal[1] - tp.y, tipLocal[2] - tp.z], qTagConj);
+              var qRel = quatMul(qTagConj, qCam);
+              xrState.latestTipInTag = relPos;
+              xrState.latestTagTracked = results[0].trackingState === "tracked";
+              xrState.activePayload = {
+                mode: "waist_tag",
+                tip: relPos,
+                q: qRel,
+                asis: xrState.asisInTag,
+                tagTracked: xrState.latestTagTracked
+              };
+              usedTag = true;
+              xrReticleBadge.textContent = "🏷 Mode B Waistband Tag Locked (Moving Pelvis ✓)";
+              xrReticleCoords.textContent = "Rel (" + (relPos[0] * 100).toFixed(1) + ", " + (relPos[1] * 100).toFixed(1) + ", " + (relPos[2] * 100).toFixed(1) + ") cm";
+            }
+          }
+        } catch (e) {}
+      }
+
+      if (!usedTag) {
+        xrState.latestTagTracked = false;
+        xrState.latestTipInTag = null;
+        xrState.activePayload = {
+          mode: "asis_pubis",
+          tip: tipLocal,
+          q: qCam,
+          asis: xrState.tap1Asis,
+          pubis: xrState.tap2Pubis,
+          antHint: xrState.antHint
+        };
+        if (xrState.calStep === 0) {
+          xrReticleBadge.textContent = "🚀 WebXR ARCore Active · Press bottom edge to R. ASIS";
+          xrReticleCoords.textContent = "Tap 📍 Tap 1: Right ASIS above, then Tap 2: Pubis";
+        } else if (xrState.calStep === 1) {
+          xrReticleBadge.textContent = "🚀 ASIS Set · Press bottom edge to Pubis";
+          xrReticleCoords.textContent = "Tap 📍 Tap 2: Pubis above (or aim rear cam at 3.5cm tag)";
+        } else {
+          xrReticleBadge.textContent = "🚀 Mode A 6-DoF Pelvis Locked ✓";
+          xrReticleCoords.textContent = "Tip (" + (tipLocal[0] * 100).toFixed(1) + ", " + (tipLocal[1] * 100).toFixed(1) + ", " + (tipLocal[2] * 100).toFixed(1) + ") cm";
+        }
+      }
+
+      sensorSource = "webxr";
+      quat = qCam;
+      imuReadout.textContent = usedTag ? "AR Tag 6-DoF ✓" : ("AR 6-DoF " + (xrState.calStep >= 2 ? "Locked" : "Cal " + xrState.calStep + "/2"));
+      emitPacket(false);
+    }
+
+    async function toggleWebXr6Dof() {
+      if (touchLocked) return;
+      keepScreenAwakeGesture();
+      if (xrState.active || xrState.session) {
+        stopXrSession();
+        return;
+      }
+      if (!navigator.xr || typeof navigator.xr.isSessionSupported !== "function") {
+        arHudPanel.hidden = false;
+        arStatusText.textContent = "WebXR immersive-ar requires Chrome Android on ARCore device (e.g. S25)";
+        showToast("WebXR immersive-ar not supported in this browser", 2600);
+        return;
+      }
+      try {
+        var supported = await navigator.xr.isSessionSupported("immersive-ar");
+        if (!supported) {
+          arHudPanel.hidden = false;
+          arStatusText.textContent = "ARCore immersive-ar unavailable on this device";
+          showToast("WebXR immersive-ar unavailable on this device", 2600);
+          return;
+        }
+        var waistCanvas = buildWaistbandTagCanvas(512);
+        var waistBitmap = null;
+        if (typeof createImageBitmap === "function") {
+          try { waistBitmap = await createImageBitmap(waistCanvas); } catch (e) {}
+        }
+
+        var sessionOpts = {
+          requiredFeatures: ["local"],
+          optionalFeatures: ["dom-overlay", "image-tracking"],
+          domOverlay: { root: shellEl }
+        };
+        if (waistBitmap) {
+          sessionOpts.trackedImages = [{ image: waistBitmap, widthInMeters: 0.035 }];
+        }
+
+        var session = null;
+        try {
+          session = await navigator.xr.requestSession("immersive-ar", sessionOpts);
+        } catch (firstErr) {
+          delete sessionOpts.trackedImages;
+          sessionOpts.optionalFeatures = ["dom-overlay"];
+          session = await navigator.xr.requestSession("immersive-ar", sessionOpts);
+        }
+
+        if (!xrGlCanvas) {
+          xrGlCanvas = document.createElement("canvas");
+          xrGl = xrGlCanvas.getContext("webgl2", { xrCompatible: true, alpha: true })
+              || xrGlCanvas.getContext("webgl", { xrCompatible: true, alpha: true });
+        }
+        if (xrGl && typeof xrGl.makeXRCompatible === "function") {
+          try { await xrGl.makeXRCompatible(); } catch (e) {}
+        }
+        if (xrGl && typeof window.XRWebGLLayer === "function") {
+          await session.updateRenderState({ baseLayer: new window.XRWebGLLayer(session, xrGl) });
+        }
+
+        xrState.session = session;
+        xrState.refSpace = await session.requestReferenceSpace("local");
+        xrState.calStep = 0;
+        sensorSource = "webxr";
+        updateXrUiState(true);
+        session.addEventListener("end", function () {
+          xrState.session = null;
+          xrState.refSpace = null;
+          updateXrUiState(false);
+        });
+        session.requestAnimationFrame(onXrFrame);
+      } catch (err) {
+        arHudPanel.hidden = false;
+        arStatusText.textContent = "WebXR error: " + (err && err.message ? err.message : String(err));
+      }
+    }
+
+    arBtn.onclick = function () { toggleWebXr6Dof(); };
+    arExitBtn.onclick = function () { stopXrSession(); };
+    arCalBtn.onclick = function () { handleXrCalTap(); };
+    arTagPrintBtn.onclick = function () {
+      if (!arTagCanvasHost.firstChild) {
+        arTagCanvasHost.appendChild(buildWaistbandTagCanvas(512));
+      }
+      arTagModal.hidden = false;
+    };
+    arTagCloseBtn.onclick = function () { arTagModal.hidden = true; };
 
     /* ---------------- Touch Gimbal Pad ---------------- */
     var padRotDeg = 0, padTiltDeg = 0, padDragging = false;
     function setPadVisible(vis) {
       padActive = vis;
       touchStage.hidden = !vis;
-      markerStage.hidden = vis;
+      markerStage.hidden = vis || xrState.active;
       padBtn.classList.toggle("active", vis);
     }
     padBtn.onclick = function () {
@@ -1288,6 +1740,7 @@ HTML_TEMPLATE = """<!doctype html>
       tpPuck.style.top = (50 + ny * 44) + "%";
       padRotDeg = nx * 95;
       padTiltDeg = -ny * 42;
+      sensorSource = "touchpad";
       applyEulerOrientation(0, padTiltDeg, padRotDeg);
     }
     tpGrid.addEventListener("pointerdown", function (e) {
@@ -1352,12 +1805,10 @@ HTML_TEMPLATE = """<!doctype html>
     clutchBtn.addEventListener("pointercancel", function () { setClutchState(false); });
     clutchBtn.addEventListener("lostpointercapture", function () { setClutchState(false); });
 
-    // Continuous 500ms IMU heartbeat so host link never times out even while holding still
     setInterval(function () {
-      if ((rtcConn && rtcConn.open) || serverRelayAvailable || gyroActive || padActive) emitPacket(true);
+      if ((rtcConn && rtcConn.open) || serverRelayAvailable || gyroActive || padActive || xrState.active) emitPacket(true);
     }, 500);
 
-    // Auto-connect if launched via URL query/hash (?room=XXXX&peer=sp2-host-xxxx)
     if (hostPeerId && room) {
       connectToHostPeer(room, hostPeerId, false);
     } else {
@@ -1380,6 +1831,46 @@ HTML_TEMPLATE = """<!doctype html>
       applyQrText: function (txt) { return handleDecodedQr(txt); },
       decodeQrImage: function (imgEl) { return decodeQrImageSource(imgEl); },
       connectRoom: function (r, p) { connectToHostPeer(r, p, false); },
+      restartPrimarySensor: function () {
+        relSensor = null;
+        relSensorGotReading = false;
+        doeAttached = false;
+        startPrimaryOrientationSensor();
+      },
+      getSensorSource: function () { return sensorSource; },
+      tapXrCal: function () { handleXrCalTap(); },
+      simulateXrFrame: function (opts) {
+        opts = opts || {};
+        xrState.active = true;
+        sensorSource = "webxr";
+        if (opts.tip) xrState.latestTipLocal = opts.tip.slice();
+        if (opts.negBeam) xrState.latestNegBeamLocal = opts.negBeam.slice();
+        if (opts.tipInTag) xrState.latestTipInTag = opts.tipInTag.slice();
+        if (typeof opts.tagTracked === "boolean") xrState.latestTagTracked = opts.tagTracked;
+        if (opts.q) quat = opts.q.slice();
+        if (opts.asis) xrState.tap1Asis = opts.asis.slice();
+        if (opts.pubis) xrState.tap2Pubis = opts.pubis.slice();
+        if (opts.antHint) xrState.antHint = opts.antHint.slice();
+        if (opts.asisInTag) xrState.asisInTag = opts.asisInTag.slice();
+        if (opts.payload) {
+          xrState.activePayload = opts.payload;
+        } else {
+          xrState.activePayload = {
+            mode: opts.mode || (xrState.latestTagTracked ? "waist_tag" : "asis_pubis"),
+            tip: (opts.mode === "waist_tag" ? xrState.latestTipInTag : xrState.latestTipLocal) || [0, 0, -0.35],
+            q: quat.slice(),
+            asis: (opts.mode === "waist_tag" ? xrState.asisInTag : xrState.tap1Asis),
+            pubis: xrState.tap2Pubis,
+            antHint: xrState.antHint,
+            tagTracked: !!xrState.latestTagTracked
+          };
+        }
+        arHudPanel.hidden = false;
+        xrReticle.hidden = false;
+        markerStage.hidden = true;
+        emitPacket(true);
+      },
+      stopXrSim: function () { updateXrUiState(false); },
       getState: function () {
         return {
           room: room,
@@ -1390,6 +1881,9 @@ HTML_TEMPLATE = """<!doctype html>
           locked: touchLocked,
           wakeLocked: wakeLocked || noSleepActive,
           brightBoost: brightBoost,
+          sensorSource: sensorSource,
+          xrActive: xrState.active,
+          xrMode: xrState.activePayload ? xrState.activePayload.mode : null,
           seq: seq,
           linked: !!(rtcConn && rtcConn.open) || serverRelayAvailable,
           q: [quat[0], quat[1], quat[2], quat[3]]

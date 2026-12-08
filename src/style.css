@@ -173,48 +173,48 @@ body.controller-mode { margin: 0; padding: 0; overflow: hidden; background: #0b1
   align-items: center; justify-content: center; gap: 7px; }
 .ctrl-grip-ribs i { width: 8px; height: 14px; border-radius: 4px; background: #243242; border: 1px solid #314255; display: block; }
 
-.ctrl-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 8px; gap: 6px; }
-.ctrl-orient-strip { display: flex; align-items: center; justify-content: space-between; padding: 3px 8px;
-  border-radius: 7px; background: rgba(13, 19, 27, 0.86); border: 1px solid #263546; font-size: 9.5px; font-weight: 800; }
+.ctrl-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 4px 6px 0 6px; gap: 4px; }
+.ctrl-orient-strip { display: flex; align-items: center; justify-content: space-between; padding: 2px 7px;
+  border-radius: 6px; background: rgba(13, 19, 27, 0.86); border: 1px solid #263546; font-size: 9px; font-weight: 800; }
 .ctrl-shell:not(.body-grip) .ctrl-orient-strip { flex-direction: row-reverse; }
 .med-lbl { color: #8ba3bc; }
 .lat-lbl { color: #ff9d5c; }
-.ctrl-markers { flex: 1 1 auto; background: #0e151e; border: 1.5px solid #2b3b4e; border-radius: 14px;
-  display: flex; align-items: center; justify-content: center; padding: 7px; min-height: 0; overflow: hidden; }
-.ctrl-beacon-card { height: 100%; max-height: 100%; max-width: 100%; aspect-ratio: 8.4 / 19.4; background: #ffffff;
-  border-radius: 8px; padding: 3px; display: flex; align-items: center; justify-content: center; }
+.ctrl-markers { flex: 1 1 auto; background: #080c11; border: 1.5px solid #233242; border-bottom: 0; border-radius: 14px 14px 0 0;
+  display: flex; align-items: flex-end; justify-content: center; padding: 5px 5px 0 5px; min-height: 0; overflow: hidden; }
+.ctrl-beacon-card { height: 100%; max-height: 100%; max-width: 100%; aspect-ratio: 8.4 / 19.2; background: #d4dae0;
+  border: 2.5px solid #0b1016; border-bottom-width: 1px; border-radius: 7px 7px 2px 2px; padding: 2px 2px 1px 2px;
+  display: flex; align-items: flex-end; justify-content: center; align-self: flex-end; }
 .ctrl-beacon-card svg { width: 100%; height: 100%; display: block; }
 .ctrl-mid-strip { display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  font-size: 10.5px; color: #9ab0c4; padding: 4px 8px; background: #0d131b; border: 1px solid #253445; border-radius: 8px; }
+  font-size: 10px; color: #9ab0c4; padding: 3px 8px; background: #0d131b; border: 1px solid #253445; border-radius: 7px; }
 .ctrl-room b { color: #ffffff; font-family: monospace; }
 .ctrl-pill { padding: 3px 8px; border-radius: 999px; background: #1a2430; color: #9fb4c8; font-size: 10px; font-weight: 700; border: 1px solid #2b3a4c; }
 .ctrl-pill.ok { background: #103824; border-color: #257a4f; color: #67f0a6; }
 .ctrl-angles { font-family: monospace; font-weight: 700; color: #7ec8ff; }
-.ctrl-deck { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; transition: opacity 0.18s; }
-.ctrl-shell.is-locked .ctrl-deck { opacity: 0.36; }
-.ctrl-thumb-row { display: grid; grid-template-columns: 1fr 1.15fr 0.92fr; gap: 6px; }
-.ctrl-big { padding: 10px 6px; border-radius: 10px; border: 1px solid #304254; background: #192430;
-  color: #edf4fc; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
-.ctrl-big b { font-size: 12px; }
-.ctrl-big small { font-size: 9.5px; color: #9ab0c4; }
+.ctrl-deck { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; transition: opacity 0.18s; }
+.ctrl-shell.is-locked .ctrl-deck { opacity: 0.25; filter: saturate(0.5); }
+.ctrl-thumb-row { display: grid; grid-template-columns: 1fr 1.15fr 0.92fr; gap: 5px; }
+.ctrl-big { padding: 8px 5px; border-radius: 9px; border: 1px solid #304254; background: #192430;
+  color: #edf4fc; display: flex; flex-direction: column; align-items: center; gap: 1px; cursor: pointer; }
+.ctrl-big b { font-size: 11.5px; }
+.ctrl-big small { font-size: 9px; color: #9ab0c4; }
 .ctrl-big.tare { background: #172d40; border-color: #3a75a6; }
 .ctrl-big.tare.flash { background: #49b6ff; color: #09141d; }
 .ctrl-big.clutch { background: #261b12; border-color: #7c4c26; }
 .ctrl-big.clutch.held { background: #ff8a3d; border-color: #ff8a3d; color: #1a0c02; }
 .ctrl-big.clutch.held small { color: #361c05; }
 .ctrl-big.lock-key { background: #292112; border-color: #8f6724; color: #ffe2a4; }
-.ctrl-btn-row { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 6px; }
-.ctrl-btn { padding: 8px 6px; border-radius: 8px; border: 1px solid #2d3c4d; background: #17202a; color: #dbe6f2;
-  font: 700 11.5px/1.1 Inter, system-ui, sans-serif; cursor: pointer; }
+.ctrl-btn-row { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 5px; }
+.ctrl-btn { padding: 7px 6px; border-radius: 8px; border: 1px solid #2d3c4d; background: #17202a; color: #dbe6f2;
+  font: 700 11px/1.1 Inter, system-ui, sans-serif; cursor: pointer; }
 .ctrl-btn.acc { background: #18344c; border-color: #3a80b8; color: #bfe4ff; }
 .ctrl-btn.active { background: #ff8a3d; border-color: #ff8a3d; color: #190d03; }
 .ctrl-footprint { flex: 0 0 auto; background: linear-gradient(180deg, #162230 0%, #274764 100%);
-  border-top: 2px solid #4d88b8; border-radius: 16px 16px 0 0; padding: 6px 10px 8px; text-align: center; }
-.ctrl-fp-title { font: 900 10.5px/1.2 Inter, system-ui, sans-serif; letter-spacing: 0.06em; color: #d6eeff; }
-.ctrl-fp-sub { font: 600 9.5px/1.15 Inter, system-ui, sans-serif; color: #9bc7e6; }
-.ctrl-lock-shield { position: fixed; inset: 0; z-index: 45; touch-action: none; display: flex; flex-direction: column;
-  align-items: center; justify-content: space-between; padding: 8px 12px 76px;
-  background: linear-gradient(180deg, rgba(10, 14, 20, 0.98) 0%, rgba(10, 14, 20, 0.94) 56px, rgba(10, 14, 20, 0.0) 74px); }
+  border-top: 1.5px solid #4d88b8; padding: 1px 6px calc(1px + env(safe-area-inset-bottom, 0px)); text-align: center; }
+.ctrl-fp-title { font: 900 9px/1.15 Inter, system-ui, sans-serif; letter-spacing: 0.06em; color: #d6eeff; }
+.ctrl-lock-shield { position: fixed; top: 0; left: 0; right: 0; height: 156px; z-index: 45; touch-action: none; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-start; gap: 7px; padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+  background: linear-gradient(180deg, rgba(10, 14, 20, 0.96) 0%, rgba(10, 14, 20, 0.88) 82%, rgba(10, 14, 20, 0.0) 100%); }
 .ctrl-lock-shield[hidden] { display: none !important; }
 .ctrl-unlock-pill { position: relative; overflow: hidden; padding: 10px 18px; border-radius: 999px;
   background: rgba(18, 24, 32, 0.95); border: 1.5px solid #ffbe4d; color: #ffe3a8;

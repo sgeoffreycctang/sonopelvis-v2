@@ -162,6 +162,41 @@ export const PRESETS: Preset[] = [
   },
 ];
 
+/** Analytical inverse of ProbePose.applyAngles(baseLat, baseBeam) for exact 3D quaternion pose decomposition. */
+export function decomposeProbeAngles(
+  baseLat: THREE.Vector3,
+  baseBeam: THREE.Vector3,
+  targetLat: THREE.Vector3,
+  targetBeam: THREE.Vector3
+): { rotate: number; tilt: number; rock: number } {
+  const L0 = baseLat.clone().normalize();
+  const D0 = baseBeam.clone().normalize();
+  const E0 = new THREE.Vector3().crossVectors(L0, D0).normalize();
+
+  const D = targetBeam.clone().normalize();
+  const L = targetLat.clone().addScaledVector(D, -targetLat.dot(D));
+  if (L.lengthSq() < 1e-6) {
+    L.copy(L0).addScaledVector(D, -L0.dot(D));
+  }
+  L.normalize();
+  const E = new THREE.Vector3().crossVectors(L, D).normalize();
+
+  const sinTilt = THREE.MathUtils.clamp(-E.dot(D0), -0.999, 0.999);
+  const tiltRad = Math.asin(sinTilt);
+  const rotRad = Math.atan2(E.dot(L0), E.dot(E0));
+
+  const L1 = L0.clone().applyAxisAngle(D0, rotRad);
+  const E1 = new THREE.Vector3().crossVectors(L1, D0).normalize();
+  const D2 = D0.clone().multiplyScalar(Math.cos(tiltRad)).addScaledVector(E1, Math.sin(tiltRad));
+  const rockRad = Math.atan2(-D.dot(L1), D.dot(D2));
+
+  return {
+    rotate: THREE.MathUtils.radToDeg(rotRad),
+    tilt: THREE.MathUtils.radToDeg(tiltRad),
+    rock: THREE.MathUtils.radToDeg(rockRad),
+  };
+}
+
 /** Barycentrically interpolated outward skin normal at a Raycaster intersection. */
 export function smoothSkinNormal(hit: THREE.Intersection, rayDir: THREE.Vector3): THREE.Vector3 {
   const mesh = hit.object as THREE.Mesh;
@@ -267,13 +302,9 @@ export class ProbePose {
     tiltDeg: number,
     rockDeg: number,
     pressMm?: number,
-    smooth = true
+    _smooth = false
   ) {
-    const oldBeam = this.base.beam.clone().normalize();
-    let newBeam = outwardNormal.clone().negate().normalize();
-    if (smooth && this.base.hasSurface) {
-      newBeam = oldBeam.clone().lerp(newBeam, 0.26).normalize();
-    }
+    const newBeam = outwardNormal.clone().negate().normalize();
     const horiz = new THREE.Vector3().crossVectors(newBeam, new THREE.Vector3(0, 1, 0));
     if (horiz.lengthSq() < 1e-4) horiz.set(1, 0, 0);
     horiz.normalize();
@@ -281,12 +312,8 @@ export class ProbePose {
     if (newBeam.z > 0.25 && horiz.x < 0) horiz.negate();
     this.base.beam.copy(newBeam);
     this.base.lat.copy(horiz);
-    if (smooth && this.base.hasSurface && this.base.surfacePoint.distanceTo(point) < 0.16) {
-      this.base.surfacePoint.lerp(point, 0.30);
-    } else {
-      this.base.surfacePoint.copy(point);
-    }
-    this.base.anchor.copy(this.base.surfacePoint).addScaledVector(newBeam, 0.04);
+    this.base.surfacePoint.copy(point);
+    this.base.anchor.copy(point).addScaledVector(newBeam, 0.04);
     this.base.hasSurface = true;
     this.slide = 0;
     this.shift = 0;

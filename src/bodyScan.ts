@@ -1068,13 +1068,13 @@ export class BodyHipMapper {
         const downY = ((m1.corners[3].y - m1.corners[0].y) + (m1.corners[2].y - m1.corners[1].y)) * 0.5;
         const botMidX = (m1.corners[3].x + m1.corners[2].x) * 0.5;
         const botMidY = (m1.corners[3].y + m1.corners[2].y) * 0.5;
-        arucoTip = { x: botMidX + downX * 0.25, y: botMidY + downY * 0.25 };
+        arucoTip = { x: botMidX + downX * 0.18, y: botMidY + downY * 0.18 };
       } else if (m0) {
         const downX = ((m0.corners[3].x - m0.corners[0].x) + (m0.corners[2].x - m0.corners[1].x)) * 0.5;
         const downY = ((m0.corners[3].y - m0.corners[0].y) + (m0.corners[2].y - m0.corners[1].y)) * 0.5;
         const botMidX = (m0.corners[3].x + m0.corners[2].x) * 0.5;
         const botMidY = (m0.corners[3].y + m0.corners[2].y) * 0.5;
-        arucoTip = { x: botMidX + downX * 1.15, y: botMidY + downY * 1.15 };
+        arucoTip = { x: botMidX + downX * 2.02, y: botMidY + downY * 2.02 };
       }
     }
 
