@@ -225,7 +225,7 @@ export class ProbePose {
     const oldBeam = this.base.beam.clone().normalize();
     let newBeam = outwardNormal.clone().negate().normalize();
     if (smooth && this.base.hasSurface) {
-      newBeam = oldBeam.clone().lerp(newBeam, 0.45).normalize();
+      newBeam = oldBeam.clone().lerp(newBeam, 0.28).normalize();
     }
     const q = new THREE.Quaternion().setFromUnitVectors(oldBeam, newBeam);
     const newLat = this.base.lat.clone().applyQuaternion(q);
@@ -236,8 +236,12 @@ export class ProbePose {
     newLat.normalize();
     this.base.beam.copy(newBeam);
     this.base.lat.copy(newLat);
-    this.base.surfacePoint.copy(point);
-    this.base.anchor.copy(point).addScaledVector(newBeam, 0.04);
+    if (smooth && this.base.hasSurface && this.base.surfacePoint.distanceTo(point) < 0.14) {
+      this.base.surfacePoint.lerp(point, 0.34);
+    } else {
+      this.base.surfacePoint.copy(point);
+    }
+    this.base.anchor.copy(this.base.surfacePoint).addScaledVector(newBeam, 0.04);
     this.base.hasSurface = true;
     this.slide = 0;
     this.shift = 0;
@@ -268,7 +272,7 @@ export class ProbePose {
     const oldBeam = this.base.beam.clone().normalize();
     let newBeam = outwardNormal.clone().negate().normalize();
     if (smooth && this.base.hasSurface) {
-      newBeam = oldBeam.clone().lerp(newBeam, 0.45).normalize();
+      newBeam = oldBeam.clone().lerp(newBeam, 0.26).normalize();
     }
     const horiz = new THREE.Vector3().crossVectors(newBeam, new THREE.Vector3(0, 1, 0));
     if (horiz.lengthSq() < 1e-4) horiz.set(1, 0, 0);
@@ -277,8 +281,8 @@ export class ProbePose {
     if (newBeam.z > 0.25 && horiz.x < 0) horiz.negate();
     this.base.beam.copy(newBeam);
     this.base.lat.copy(horiz);
-    if (smooth && this.base.hasSurface && this.base.surfacePoint.distanceTo(point) < 0.06) {
-      this.base.surfacePoint.lerp(point, 0.5);
+    if (smooth && this.base.hasSurface && this.base.surfacePoint.distanceTo(point) < 0.16) {
+      this.base.surfacePoint.lerp(point, 0.30);
     } else {
       this.base.surfacePoint.copy(point);
     }

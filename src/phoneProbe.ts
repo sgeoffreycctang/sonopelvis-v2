@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import {
   detectMarkers,
   drawDualMarkerCardCanvas,
@@ -12,13 +11,14 @@ import {
 import {
   aspectCameraPose,
   BodyHipMapper,
-  detectPoseLandmarks,
   drawBodyAROverlay,
-  ensurePoseLandmarker,
+  ensurePoseWorkerClient,
   renderSyntheticBodyScanFrame,
   type BodyAspect,
+  type BodyScanEstimate,
   type PointXY,
   type PoseLandmark2D,
+  type PoseWorkerClient,
 } from './bodyScan';
 import { Peer } from 'peerjs';
 import { renderQRCodeSVG } from './qr';
@@ -594,13 +594,13 @@ export class HostPhoneTracker {
   private pCtx: CanvasRenderingContext2D;
   private captureCanvas: HTMLCanvasElement;
   private capCtx: CanvasRenderingContext2D;
-  private enhanceCanvas: HTMLCanvasElement;
-  private enhCtx: CanvasRenderingContext2D;
-  private poseMissStreak = 0;
+  private roiCanvas: HTMLCanvasElement;
+  private roiCtx: CanvasRenderingContext2D;
 
   private btnMode!: HTMLButtonElement;
   private btnCam!: HTMLButtonElement;
   private btnDemo!: HTMLButtonElement;
+  private btnLockSkel!: HTMLButtonElement;
   private btnLapCal!: HTMLButtonElement;
   private btnTare!: HTMLButtonElement;
   private btnMount!: HTMLButtonElement;
@@ -622,6 +622,8 @@ export class HostPhoneTracker {
   private demoCleanup: (() => void) | null = null;
   private stream: MediaStream | null = null;
   private rafId = 0;
+  private lastVideoTime = -1;
+  private lastCvStepMs = 0;
 
   private scanMode: ScanMode = 'body';
   private mount: CameraMount = 'facing';
@@ -629,10 +631,11 @@ export class HostPhoneTracker {
   private sensitivity = 1.15;
   private frozen = false;
 
-  // Body Pose & Lap Calibration state
-  private poseLandmarker: PoseLandmarker | null = null;
+  // Off-main-thread Body Pose Worker & Lap Calibration state
+  private poseWorker: PoseWorkerClient | null = null;
   private poseLoading: Promise<void> | null = null;
   private poseError: string | null = null;
+  private lastBodyEstimate: BodyScanEstimate | null = null;
   private lapCalStep: 0 | 1 | 2 = 0;
   private lapClick1: PointXY | null = null;
   private lastBodyAspect: BodyAspect | null = null;
@@ -681,7 +684,7 @@ export class HostPhoneTracker {
   private keyDownFn: ((e: KeyboardEvent) => void) | null = null;
   private keyUpFn: ((e: KeyboardEvent) => void) | null = null;
 
-  // Fusion / reference state
+  // Fusion / reference & 60 Hz continuous damped surface state
   private markersDetected: DetectedMarker[] = [];
   private optOrigin: [number, number, number] | null = null;
   private lastOptPos: [number, number, number] | null = null;
@@ -691,18 +694,22 @@ export class HostPhoneTracker {
   private tareNormal = new THREE.Vector3(0, 0, 1);
   private currentSurface = new THREE.Vector3();
   private currentNormal = new THREE.Vector3(0, 0, 1);
+  private goalSurface = new THREE.Vector3();
+  private goalNormal = new THREE.Vector3(0, 0, 1);
+  private hasGoalSurface = false;
+  private lastSmoothStepMs = 0;
   private frozenAngles = { rotate: 0, tilt: 0, rock: 0 };
   private hasTareSurface = false;
   private lastEmitPos = new THREE.Vector3();
   private lastEmitAng = { rotate: 0, tilt: 0, rock: 0 };
   private hasEmittedPose = false;
 
-  private fx = new OneEuroFilter(1.8, 0.05);
-  private fy = new OneEuroFilter(1.8, 0.05);
-  private fz = new OneEuroFilter(1.8, 0.05);
-  private fRot = new OneEuroFilter(3.0, 0.06);
-  private fTilt = new OneEuroFilter(3.0, 0.06);
-  private fRock = new OneEuroFilter(3.0, 0.06);
+  private fx = new OneEuroFilter(0.85, 0.025);
+  private fy = new OneEuroFilter(0.85, 0.025);
+  private fz = new OneEuroFilter(0.85, 0.025);
+  private fRot = new OneEuroFilter(1.25, 0.032);
+  private fTilt = new OneEuroFilter(1.25, 0.032);
+  private fRock = new OneEuroFilter(1.25, 0.032);
   private ray = new THREE.Raycaster();
 
   constructor(drawerEl: HTMLElement, cb: TrackerCallbacks) {
@@ -715,10 +722,10 @@ export class HostPhoneTracker {
     this.captureCanvas.height = CAP_H;
     this.capCtx = this.captureCanvas.getContext('2d', { willReadFrequently: true })!;
 
-    this.enhanceCanvas = document.createElement('canvas');
-    this.enhanceCanvas.width = CAP_W;
-    this.enhanceCanvas.height = CAP_H;
-    this.enhCtx = this.enhanceCanvas.getContext('2d', { willReadFrequently: true })!;
+    this.roiCanvas = document.createElement('canvas');
+    this.roiCanvas.width = 320;
+    this.roiCanvas.height = 320;
+    this.roiCtx = this.roiCanvas.getContext('2d', { willReadFrequently: true })!;
 
     this.buildDrawer();
     this.video = this.drawer.querySelector('#ppVideo') as HTMLVideoElement;
@@ -757,6 +764,7 @@ export class HostPhoneTracker {
           <div class="pp-actions">
             <button id="ppCamBtn" class="chip on">📷 Start Body Cam</button>
             <button id="ppDemoBtn" class="chip">🧪 Demo Body</button>
+            <button id="ppLockSkelBtn" class="chip" title="Freeze synthesized body skeleton in place once aligned so body anatomy never shifts while scanning [L]">🔒 Lock Skeleton</button>
             <button id="ppLapCalBtn" class="chip" title="Optional 2-click Right ASIS -> Pubis calibration for close-up seated lap views">📍 Calibrate Lap</button>
             <button id="ppTareBtn" class="chip">🎯 Tare [T]</button>
           </div>
@@ -770,7 +778,7 @@ export class HostPhoneTracker {
               <em id="ppSensVal">1.15×</em>
             </label>
           </div>
-          <p class="pp-keys">Hold phone charging-port against your <b>Right Hip</b> (screen up/out) · <b>Space</b> Clutch · <b>T</b> Tare</p>
+          <p class="pp-keys">Hold phone charging-port against your <b>Right Hip</b> (screen up/out) · <b>L</b> Lock Skeleton · <b>Space</b> Clutch · <b>T</b> Tare</p>
         </div>
         <div class="pp-qr-col">
           <div id="ppQrBox" class="pp-qr-box"></div>
@@ -786,6 +794,7 @@ export class HostPhoneTracker {
     this.btnMode = this.drawer.querySelector('#ppModeBtn') as HTMLButtonElement;
     this.btnCam = this.drawer.querySelector('#ppCamBtn') as HTMLButtonElement;
     this.btnDemo = this.drawer.querySelector('#ppDemoBtn') as HTMLButtonElement;
+    this.btnLockSkel = this.drawer.querySelector('#ppLockSkelBtn') as HTMLButtonElement;
     this.btnLapCal = this.drawer.querySelector('#ppLapCalBtn') as HTMLButtonElement;
     this.btnTare = this.drawer.querySelector('#ppTareBtn') as HTMLButtonElement;
     this.btnMount = this.drawer.querySelector('#ppMountBtn') as HTMLButtonElement;
@@ -799,6 +808,14 @@ export class HostPhoneTracker {
     this.qrUrlEl = this.drawer.querySelector('#ppQrUrl') as HTMLElement;
     this.openCtrlLink = this.drawer.querySelector('#ppOpenLink') as HTMLAnchorElement;
     this.serverHintEl = this.drawer.querySelector('#ppServerHint') as HTMLElement;
+  }
+
+  private setSkeletonLockUI(locked: boolean): void {
+    this.bodyMapper.setSkeletonFrozen(locked);
+    if (this.btnLockSkel) {
+      this.btnLockSkel.classList.toggle('on', locked);
+      this.btnLockSkel.textContent = locked ? '🔒 Skeleton Locked' : '🔒 Lock Skeleton';
+    }
   }
 
   private previewClickToRaw(offsetX: number, offsetY: number): PointXY {
@@ -819,6 +836,7 @@ export class HostPhoneTracker {
       this.btnCam.textContent = isBody ? '📷 Start Body Cam' : '📷 Start Webcam';
       this.btnDemo.textContent = isBody ? '🧪 Demo Body' : '🧪 Demo Phone';
     }
+    this.btnLockSkel.hidden = !isBody;
     this.btnLapCal.hidden = !isBody;
   }
 
@@ -838,6 +856,10 @@ export class HostPhoneTracker {
       if (this.tracking && this.demoMode) this.stopTracking();
       else if (this.scanMode === 'body') void this.startDemoBody();
       else void this.startDemoPhone();
+    };
+    this.btnLockSkel.onclick = () => {
+      const next = !this.bodyMapper.isSkeletonFrozen();
+      this.setSkeletonLockUI(next);
     };
     this.btnLapCal.onclick = () => {
       if (this.bodyMapper.hasLapCalibration() || this.lapCalStep > 0) {
@@ -907,6 +929,8 @@ export class HostPhoneTracker {
         this.setClutchState(true);
       } else if ((e.key === 't' || e.key === 'T') && (this.tracking || this.hasImu)) {
         this.tare();
+      } else if ((e.key === 'l' || e.key === 'L') && this.scanMode === 'body' && (this.tracking || this.lastBodyEstimate)) {
+        this.setSkeletonLockUI(!this.bodyMapper.isSkeletonFrozen());
       } else if (e.key === 'Escape' && this.qrZoomModal && !this.qrZoomModal.hidden) {
         this.qrZoomModal.hidden = true;
       }
@@ -953,10 +977,16 @@ export class HostPhoneTracker {
     this.optOrigin = null;
     this.lastOptPos = null;
     this.lastBodyAspect = null;
+    this.lastBodyEstimate = null;
     this.lastBodyZone = '';
+    this.hasGoalSurface = false;
+    this.lastVideoTime = -1;
+    this.lastCvStepMs = 0;
     this.fx.reset();
     this.fy.reset();
     this.fz.reset();
+    this.poseWorker?.clearLatest();
+    this.setSkeletonLockUI(false);
     this.bodyMapper.resetFilters();
     this.updateModeUI();
   }
@@ -1257,18 +1287,18 @@ export class HostPhoneTracker {
     }
   }
 
-  /** Lazily ensure MediaPipe PoseLandmarker is loaded (only invoked during Body Self-Scan cam). */
-  async ensurePoseModel(): Promise<PoseLandmarker | null> {
-    if (this.poseLandmarker) return this.poseLandmarker;
+  /** Lazily ensure off-main-thread MediaPipe PoseWorkerClient is loaded (zero main-thread stall). */
+  async ensurePoseModel(): Promise<PoseWorkerClient | null> {
+    if (this.poseWorker?.isReady()) return this.poseWorker;
     if (!this.poseLoading) {
       this.poseError = null;
-      this.poseLoading = ensurePoseLandmarker()
-        .then((lm) => { this.poseLandmarker = lm; })
-        .catch((err: any) => { this.poseError = err?.message || 'Pose model load failed'; })
+      this.poseLoading = ensurePoseWorkerClient()
+        .then((client) => { this.poseWorker = client; })
+        .catch((err: any) => { this.poseError = err?.message || 'Pose worker load failed'; })
         .finally(() => { this.poseLoading = null; });
     }
     await this.poseLoading;
-    return this.poseLandmarker;
+    return this.poseWorker;
   }
 
   setOpen(open: boolean): void {
@@ -1545,9 +1575,9 @@ export class HostPhoneTracker {
           Math.abs(rk - this.lastEmitAng.rock)
         )
       : Infinity;
-    if (angMoved > 0.06) {
+    if (angMoved > 0.14) {
       if (this.scanMode === 'body' && this.currentNormal.lengthSq() > 0.5) {
-        this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, r, tl, rk, undefined, true);
+        this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, r, tl, rk, undefined, false);
       } else {
         this.cb.pose.rotate = r;
         this.cb.pose.tilt = tl;
@@ -1598,9 +1628,13 @@ export class HostPhoneTracker {
     this.tracking = true;
     this.optOrigin = null;
     this.lastOptPos = null;
-    this.poseMissStreak = 0;
     this.hasEmittedPose = false;
+    this.hasGoalSurface = false;
+    this.lastVideoTime = -1;
+    this.lastCvStepMs = 0;
     this.lastBodyAspect = null;
+    this.lastBodyEstimate = null;
+    this.poseWorker?.clearLatest();
     this.bodyMapper.resetFilters();
     if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
 
@@ -1629,7 +1663,10 @@ export class HostPhoneTracker {
     this.demoMode = true;
     this.tracking = true;
     this.lastBodyAspect = null;
+    this.lastBodyEstimate = null;
     this.hasEmittedPose = false;
+    this.hasGoalSurface = false;
+    this.poseWorker?.clearLatest();
     this.bodyMapper.resetFilters();
     this.updateModeUI();
     if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
@@ -1732,7 +1769,12 @@ export class HostPhoneTracker {
     }
     this.video.srcObject = null;
     this.demoMode = false;
+    this.hasGoalSurface = false;
+    this.lastVideoTime = -1;
+    this.lastCvStepMs = 0;
+    this.poseWorker?.clearLatest();
     if (resetButtons) {
+      this.setSkeletonLockUI(false);
       this.btnCam.textContent = this.scanMode === 'body' ? '📷 Start Body Cam' : '📷 Start Webcam';
       this.btnCam.classList.add('on');
       this.btnDemo.textContent = this.scanMode === 'body' ? '🧪 Demo Body' : '🧪 Demo Phone';
@@ -1744,16 +1786,79 @@ export class HostPhoneTracker {
     if (wasTracking) this.cb.onTrackingChanged?.(false);
   }
 
-  private processFrame(): void {
-    if (this.video.readyState < 2 || !this.video.videoWidth) return;
-    if (this.scanMode === 'body') {
-      this.processBodyFrame(this.video);
-    } else {
-      this.processImageSource(this.video);
+  private lastMapperEpoch = 0;
+
+  /** Frame-rate-independent 60/120 Hz damped interpolation of probe surface contact & normal. */
+  private stepSmoothBodyPose(nowMs: number): void {
+    const isClutch = this.prevClutch || this.spaceClutch;
+    if (!this.hasGoalSurface || isClutch || this.frozen) return;
+
+    const dt = Math.max(0.004, Math.min(0.12, (nowMs - this.lastSmoothStepMs) / 1000));
+    this.lastSmoothStepMs = nowMs;
+
+    const alphaPos = 1 - Math.exp(-dt / 0.068);
+    const alphaNorm = 1 - Math.exp(-dt / 0.085);
+
+    if (this.currentSurface.distanceTo(this.goalSurface) > 0.00016) {
+      this.currentSurface.lerp(this.goalSurface, alphaPos);
+    }
+    this.currentNormal.lerp(this.goalNormal, alphaNorm).normalize();
+
+    let rot = this.cb.pose.rotate;
+    let tilt = this.cb.pose.tilt;
+    let rock = this.cb.pose.rock;
+
+    if (this.hasImu) {
+      rot = this.frozenAngles.rotate;
+      tilt = this.frozenAngles.tilt;
+      rock = this.frozenAngles.rock;
+    } else if (this.demoMode) {
+      rot = this.demoBodyPhaseRot;
+      tilt = this.demoBodyPhaseTilt;
+      rock = 0;
+    }
+
+    this.cb.pose.setBodySurfacePose(this.currentSurface, this.currentNormal, rot, tilt, rock, undefined, false);
+
+    const distMoved = this.hasEmittedPose ? this.currentSurface.distanceTo(this.lastEmitPos) : Infinity;
+    const angMoved = this.hasEmittedPose
+      ? Math.max(
+          Math.abs(rot - this.lastEmitAng.rotate),
+          Math.abs(tilt - this.lastEmitAng.tilt),
+          Math.abs(rock - this.lastEmitAng.rock)
+        )
+      : Infinity;
+
+    if (distMoved > 0.00016 || angMoved > 0.12) {
+      this.lastEmitPos.copy(this.currentSurface);
+      this.lastEmitAng = { rotate: rot, tilt, rock };
+      this.hasEmittedPose = true;
+      this.cb.onUserMovedProbe();
+      this.cb.onPoseChanged();
     }
   }
 
-  /** Detect Body Pose + ArUco markers, project scanning hand/probe onto Right Hip 3D skin, and draw mirrored AR overlay. */
+  private processFrame(): void {
+    if (this.video.readyState < 2 || !this.video.videoWidth) return;
+    const nowMs = performance.now();
+    const vTime = this.video.currentTime;
+    const isNewFrame = (vTime !== this.lastVideoTime || vTime === 0) && (nowMs - this.lastCvStepMs >= 30);
+
+    if (isNewFrame) {
+      this.lastVideoTime = vTime;
+      this.lastCvStepMs = nowMs;
+      if (this.scanMode === 'body') {
+        this.processBodyFrame(this.video, undefined, nowMs / 1000);
+      } else {
+        this.processImageSource(this.video, nowMs / 1000);
+      }
+    } else if (this.scanMode === 'body') {
+      // Smoothly advance probe motion at 60/120 Hz display refresh rate between 30 Hz webcam frames
+      this.stepSmoothBodyPose(nowMs);
+    }
+  }
+
+  /** Detect Body Pose (off-thread worker) + ArUco markers, project scanning hand/probe onto Right Hip 3D skin, and draw AR skeleton. */
   public processBodyFrame(
     src: CanvasImageSource,
     lmOverride?: PoseLandmark2D[] | null,
@@ -1764,56 +1869,72 @@ export class HostPhoneTracker {
       this.captureCanvas.width = W;
       this.captureCanvas.height = H;
     }
+
+    const epoch = this.bodyMapper.getResetEpoch();
+    if (epoch !== this.lastMapperEpoch) {
+      this.lastMapperEpoch = epoch;
+      this.hasGoalSurface = false;
+    }
+
     this.capCtx.drawImage(src, 0, 0, W, H);
     const img = this.capCtx.getImageData(0, 0, W, H);
     const markers = detectMarkers(img);
+
+    // Native-resolution ArUco ROI boost around scanning hand/hip when webcam stream is >= 960x720
+    if (
+      markers.length < 2 &&
+      typeof HTMLVideoElement !== 'undefined' &&
+      src instanceof HTMLVideoElement &&
+      src.videoWidth >= 960 &&
+      src.videoHeight >= 720
+    ) {
+      const searchPt = this.bodyMapper.getProbeSearchCenterPx();
+      if (searchPt) {
+        const scaleX = src.videoWidth / W;
+        const scaleY = src.videoHeight / H;
+        const cropSz = 320;
+        const sx0 = Math.max(0, Math.min(src.videoWidth - cropSz, Math.round(searchPt.x * scaleX - cropSz * 0.5)));
+        const sy0 = Math.max(0, Math.min(src.videoHeight - cropSz, Math.round(searchPt.y * scaleY - cropSz * 0.5)));
+        this.roiCtx.drawImage(src, sx0, sy0, cropSz, cropSz, 0, 0, cropSz, cropSz);
+        const roiMarkers = detectMarkers(this.roiCtx.getImageData(0, 0, cropSz, cropSz));
+        for (const rm of roiMarkers) {
+          if (!markers.some((m) => m.id === rm.id)) {
+            markers.push({
+              id: rm.id,
+              corners: rm.corners.map((p) => ({ x: (sx0 + p.x) / scaleX, y: (sy0 + p.y) / scaleY })) as DetectedMarker['corners'],
+              center: { x: (sx0 + rm.center.x) / scaleX, y: (sy0 + rm.center.y) / scaleY },
+              area: rm.area / (scaleX * scaleY),
+              hamming: rm.hamming,
+            });
+          }
+        }
+        markers.sort((a, b) => a.id - b.id);
+      }
+    }
     this.markersDetected = markers;
 
     let lm: PoseLandmark2D[] | null = lmOverride ?? null;
     let worldLm: PoseLandmark2D[] | null = lmOverride ?? null;
-    if (!lm && !this.bodyMapper.hasLapCalibration() && !this.bodyMapper.getOverrideLandmarks() && this.poseLandmarker) {
-      const det = detectPoseLandmarks(this.poseLandmarker, this.captureCanvas, nowSec * 1000);
-      if (det) {
-        lm = det.lm;
-        worldLm = det.worldLm;
-        this.poseMissStreak = 0;
-      } else {
-        this.poseMissStreak++;
-        // Low-contrast / close-up ROI recovery pass when raw frame misses
-        if (this.poseMissStreak >= 2) {
-          if (this.enhanceCanvas.width !== W || this.enhanceCanvas.height !== H) {
-            this.enhanceCanvas.width = W;
-            this.enhanceCanvas.height = H;
-          }
-          const padOut = (this.poseMissStreak & 1) === 1;
-          const sc = padOut ? 0.78 : 1.0;
-          const ox = padOut ? (1 - sc) * 0.5 : 0;
-          const oy = padOut ? (1 - sc) * 0.5 : 0;
-          this.enhCtx.save();
-          this.enhCtx.fillStyle = '#242b33';
-          this.enhCtx.fillRect(0, 0, W, H);
-          this.enhCtx.filter = 'contrast(1.36) brightness(1.14)';
-          this.enhCtx.drawImage(this.captureCanvas, ox * W, oy * H, W * sc, H * sc);
-          this.enhCtx.restore();
-
-          const detEnh = detectPoseLandmarks(this.poseLandmarker, this.enhanceCanvas, nowSec * 1000 + 0.5);
-          if (detEnh) {
-            this.poseMissStreak = 0;
-            worldLm = detEnh.worldLm;
-            lm = padOut
-              ? detEnh.lm.map((p) => ({
-                  x: (p.x - ox) / sc,
-                  y: (p.y - oy) / sc,
-                  z: p.z,
-                  visibility: p.visibility,
-                }))
-              : detEnh.lm;
-          }
-        }
+    if (
+      lmOverride === undefined &&
+      !this.bodyMapper.hasLapCalibration() &&
+      !this.bodyMapper.getOverrideLandmarks() &&
+      this.poseWorker?.isReady()
+    ) {
+      this.poseWorker.submitFrame(
+        this.captureCanvas,
+        nowSec * 1000,
+        this.bodyMapper.getTorsoCenterHintNorm(W)
+      );
+      const latest = this.poseWorker.getLatest();
+      if (latest && (performance.now() / 1000 - latest.tsSec) < 2.5) {
+        lm = latest.lm;
+        worldLm = latest.worldLm;
       }
     }
 
     const est = this.bodyMapper.estimate(lm, worldLm, markers, W, H, nowSec);
+    this.lastBodyEstimate = est;
     let target = null;
 
     if (est?.valid) {
@@ -1827,7 +1948,7 @@ export class HostPhoneTracker {
       }
       this.lastBodyPhiDeg = est.phiViewDeg;
 
-      target = this.bodyMapper.projectToRightHipSkin(est, this.cb.skin, smoothSkinNormal);
+      target = this.bodyMapper.projectToRightHipSkin(est, this.cb.skin, smoothSkinNormal, nowSec);
     }
 
     const lapPrompt =
@@ -1850,44 +1971,24 @@ export class HostPhoneTracker {
     );
 
     const isClutch = this.prevClutch || this.spaceClutch;
+    const nowMs = nowSec * 1000;
     if (target && !isClutch && !this.frozen) {
-      this.currentSurface.copy(target.point);
-      this.currentNormal.copy(target.outwardNormal);
+      this.goalSurface.copy(target.point);
+      this.goalNormal.copy(target.outwardNormal);
       this.lastBodyZone = target.zone;
       this.autoPressMm = target.autoPressMm;
 
-      let rot = this.cb.pose.rotate;
-      let tilt = this.cb.pose.tilt;
-      let rock = this.cb.pose.rock;
-
-      if (this.hasImu) {
-        rot = this.frozenAngles.rotate;
-        tilt = this.frozenAngles.tilt;
-        rock = this.frozenAngles.rock;
-      } else if (this.demoMode) {
-        rot = this.demoBodyPhaseRot;
-        tilt = this.demoBodyPhaseTilt;
-        rock = 0;
+      if (
+        !this.hasGoalSurface ||
+        Math.abs(nowMs - this.lastSmoothStepMs) > 600 ||
+        this.currentSurface.distanceTo(target.point) > 0.14
+      ) {
+        this.currentSurface.copy(target.point);
+        this.currentNormal.copy(target.outwardNormal);
+        this.hasGoalSurface = true;
+        this.lastSmoothStepMs = nowMs;
       }
-
-      this.cb.pose.setBodySurfacePose(target.point, target.outwardNormal, rot, tilt, rock, undefined, true);
-
-      const distMoved = this.hasEmittedPose ? target.point.distanceTo(this.lastEmitPos) : Infinity;
-      const angMoved = this.hasEmittedPose
-        ? Math.max(
-            Math.abs(rot - this.lastEmitAng.rotate),
-            Math.abs(tilt - this.lastEmitAng.tilt),
-            Math.abs(rock - this.lastEmitAng.rock)
-          )
-        : Infinity;
-
-      if (distMoved > 0.00012 || angMoved > 0.06) {
-        this.lastEmitPos.copy(target.point);
-        this.lastEmitAng = { rotate: rot, tilt, rock };
-        this.hasEmittedPose = true;
-        this.cb.onUserMovedProbe();
-        this.cb.onPoseChanged();
-      }
+      this.stepSmoothBodyPose(nowMs);
     } else if (!target && markers.length > 0 && !isClutch && !this.frozen) {
       // Seamless Optical Fiducial 6-DoF fallback when phone markers are visible without body landmarks
       const optPose = estimatePhonePose(markers, W, H);
@@ -1942,7 +2043,7 @@ export class HostPhoneTracker {
 
             this.cb.pose.setBodySurfacePose(hitPt, hitN, rot, tilt, rock, undefined, true);
             const distMoved = this.hasEmittedPose ? hitPt.distanceTo(this.lastEmitPos) : Infinity;
-            if (distMoved > 0.00012 || !this.hasEmittedPose) {
+            if (distMoved > 0.00016 || !this.hasEmittedPose) {
               this.lastEmitPos.copy(hitPt);
               this.lastEmitAng = { rotate: rot, tilt, rock };
               this.hasEmittedPose = true;
@@ -1958,7 +2059,7 @@ export class HostPhoneTracker {
     const p = this.cb.pose;
     const srcTag = (est?.probeSource === 'aruco' || markers.length > 0)
       ? `ArUco ${markers.length}/2`
-      : (est?.probeSource === 'hand' ? 'Hand' : 'NoProbe');
+      : (est?.probeSource === 'hand' ? 'Hand' : (est?.probeSource === 'hold' ? 'Hand(Hold)' : 'NoProbe'));
     const imuTag = this.hasImu ? `IMU ${hz}Hz` : (this.demoMode ? 'Demo' : (this.poseLoading ? 'AI Loading…' : (this.poseError ? 'Lap Cal Only' : 'Cam Only')));
     const zoneTag = target?.zone ?? (markers.length > 0 ? (this.lastBodyZone || 'Optical Fiducial Locked') : (this.lastBodyZone || 'Show torso/hip or phone beacon'));
     this.telemetryEl.textContent = `${zoneTag} · ${srcTag}+${imuTag} · R:${p.rotate.toFixed(0)}° T:${p.tilt.toFixed(0)}°`;
@@ -2069,7 +2170,7 @@ export class HostPhoneTracker {
           )
         : Infinity;
 
-      if (distMoved > 0.00012 || angMoved > 0.06) {
+      if (distMoved > 0.00016 || angMoved > 0.12) {
         this.lastEmitPos.copy(hitPt);
         this.lastEmitAng = { rotate: this.cb.pose.rotate, tilt: this.cb.pose.tilt, rock: this.cb.pose.rock };
         this.hasEmittedPose = true;
@@ -2106,15 +2207,19 @@ export class HostPhoneTracker {
       hasImu: this.hasImu,
       grip: this.grip,
       frozen: this.frozen,
+      skeletonFrozen: this.bodyMapper.isSkeletonFrozen(),
       clutch: this.prevClutch || this.spaceClutch,
       markersDetected: this.markersDetected.map((m) => m.id),
       lastOptPos: this.lastOptPos,
       currentSurface: this.currentSurface.toArray(),
       lastBodyAspect: this.lastBodyAspect,
       lastBodyZone: this.lastBodyZone,
+      lastTrackingQuality: this.lastBodyEstimate?.trackingQuality ?? null,
+      hasSynthesizedSkeleton: !!this.lastBodyEstimate?.skeleton,
+      lastHipCenterPx: this.lastBodyEstimate?.hipCenterPx ?? null,
       autoPressMm: this.autoPressMm,
       hasLapCalibration: this.bodyMapper.hasLapCalibration(),
-      poseLoaded: this.poseLandmarker !== null,
+      poseLoaded: !!this.poseWorker?.isReady(),
       imuHz: this.imuCountWindow.length,
       cloudPeerId: this.cloudPeerId,
       rtcConnected: this.rtcConnected,
@@ -2123,6 +2228,7 @@ export class HostPhoneTracker {
 
   dispose(): void {
     this.stopTracking();
+    this.poseWorker?.dispose();
     this.bc?.close();
     this.sse?.close();
     try { this.hostPeer?.destroy(); } catch {}
