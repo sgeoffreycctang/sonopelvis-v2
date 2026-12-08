@@ -306,7 +306,7 @@ HTML_TEMPLATE = """<!doctype html>
       font: 700 10px/1.25 monospace; color: #9de2ff;
     }
     .ar-hud-btns {
-      display: grid; grid-template-columns: 1.5fr 0.85fr 0.6fr; gap: 5px;
+      display: grid; grid-template-columns: 1.35fr 0.82fr 0.78fr 0.52fr; gap: 4px;
     }
     .ar-hud-btn {
       padding: 6px 6px; border-radius: 7px; border: 1px solid #3d7fb5;
@@ -550,6 +550,7 @@ HTML_TEMPLATE = """<!doctype html>
             <div id="arStatusText" class="ar-hud-status">ARCore Ready · Press bottom edge to Right ASIS (Tap 1)</div>
             <div class="ar-hud-btns">
               <button id="arCalBtn" type="button" class="ar-hud-btn prim">📍 Tap 1: Right ASIS</button>
+              <button id="arMarkerBtn" type="button" class="ar-hud-btn done" title="Keep #d4dae0 ArUco markers on front screen for simultaneous webcam + WebXR 6-DoF hybrid fusion">👁 Markers</button>
               <button id="arTagPrintBtn" type="button" class="ar-hud-btn">🏷 3.5cm Tag</button>
               <button id="arExitBtn" type="button" class="ar-hud-btn">✕ Exit</button>
             </div>
@@ -811,6 +812,7 @@ HTML_TEMPLATE = """<!doctype html>
     var arHudPanel = document.getElementById("arHudPanel");
     var arStatusText = document.getElementById("arStatusText");
     var arCalBtn = document.getElementById("arCalBtn");
+    var arMarkerBtn = document.getElementById("arMarkerBtn");
     var arTagPrintBtn = document.getElementById("arTagPrintBtn");
     var arExitBtn = document.getElementById("arExitBtn");
     var arTagModal = document.getElementById("arTagModal");
@@ -860,6 +862,7 @@ HTML_TEMPLATE = """<!doctype html>
 
     var xrState = {
       active: false,
+      showMarkersInAr: true,
       session: null,
       refSpace: null,
       calStep: 0,
@@ -1501,14 +1504,28 @@ HTML_TEMPLATE = """<!doctype html>
     var xrGlCanvas = null;
     var xrGl = null;
 
+    function syncArMarkerVisibility() {
+      if (!xrState.active) {
+        xrReticle.hidden = true;
+        markerStage.hidden = padActive;
+        return;
+      }
+      var showMk = !!xrState.showMarkersInAr && !padActive;
+      markerStage.hidden = !showMk;
+      xrReticle.hidden = showMk;
+      if (arMarkerBtn) {
+        arMarkerBtn.textContent = xrState.showMarkersInAr ? "👁 Markers" : "📷 Cam";
+        arMarkerBtn.classList.toggle("done", !!xrState.showMarkersInAr);
+      }
+    }
+
     function updateXrUiState(on) {
       xrState.active = on;
       shellEl.classList.toggle("xr-active", on);
       arBtn.classList.toggle("xr-on", on);
       arBtn.textContent = on ? "🚀 AR ON" : "🚀 6-DoF AR";
       arHudPanel.hidden = !on;
-      xrReticle.hidden = !on;
-      markerStage.hidden = on || padActive;
+      syncArMarkerVisibility();
       xrState.xrRefPitch = null;
       xrState.latestCamPitch = null;
       if (!on) {
@@ -1738,6 +1755,13 @@ HTML_TEMPLATE = """<!doctype html>
     arBtn.onclick = function () { toggleWebXr6Dof(); };
     arExitBtn.onclick = function () { stopXrSession(); };
     arCalBtn.onclick = function () { handleXrCalTap(); };
+    arMarkerBtn.onclick = function () {
+      xrState.showMarkersInAr = !xrState.showMarkersInAr;
+      syncArMarkerVisibility();
+      showToast(xrState.showMarkersInAr
+        ? "👁 Anti-Bloom Markers Visible (Webcam + 6-DoF AR Hybrid ✓)"
+        : "📷 Rear Camera View Clear (Aim at 3.5cm Tag)", 2200);
+    };
     arTagPrintBtn.onclick = function () {
       if (!arTagCanvasHost.firstChild) {
         arTagCanvasHost.appendChild(buildWaistbandTagCanvas(512));
@@ -1751,7 +1775,7 @@ HTML_TEMPLATE = """<!doctype html>
     function setPadVisible(vis) {
       padActive = vis;
       touchStage.hidden = !vis;
-      markerStage.hidden = vis || xrState.active;
+      syncArMarkerVisibility();
       padBtn.classList.toggle("active", vis);
     }
     padBtn.onclick = function () {
@@ -1873,6 +1897,7 @@ HTML_TEMPLATE = """<!doctype html>
         opts = opts || {};
         xrState.active = true;
         sensorSource = "webxr";
+        if (typeof opts.showMarkersInAr === "boolean") xrState.showMarkersInAr = opts.showMarkersInAr;
         if (opts.tip) xrState.latestTipLocal = opts.tip.slice();
         if (opts.negBeam) xrState.latestNegBeamLocal = opts.negBeam.slice();
         if (opts.tipInTag) xrState.latestTipInTag = opts.tipInTag.slice();
@@ -1895,11 +1920,12 @@ HTML_TEMPLATE = """<!doctype html>
             tagTracked: !!xrState.latestTagTracked
           };
         }
+        shellEl.classList.add("xr-active");
         arHudPanel.hidden = false;
-        xrReticle.hidden = false;
-        markerStage.hidden = true;
+        syncArMarkerVisibility();
         emitPacket(true);
       },
+      setArMarkersVisible: function (v) { xrState.showMarkersInAr = !!v; syncArMarkerVisibility(); },
       stopXrSim: function () { updateXrUiState(false); },
       getState: function () {
         return {
@@ -1913,6 +1939,8 @@ HTML_TEMPLATE = """<!doctype html>
           brightBoost: brightBoost,
           sensorSource: sensorSource,
           xrActive: xrState.active,
+          showMarkersInAr: !!xrState.showMarkersInAr,
+          markerStageHidden: !!markerStage.hidden,
           xrMode: xrState.activePayload ? xrState.activePayload.mode : null,
           seq: seq,
           linked: !!(rtcConn && rtcConn.open) || serverRelayAvailable,

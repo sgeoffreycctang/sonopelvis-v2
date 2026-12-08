@@ -5,7 +5,23 @@ Live HTML builds ([Web Simulator](https://sgeoffreycctang.github.io/sonopelvis-v
 
 ---
 
-## [v2.5.1](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1) — 2026-12-08 *(Latest Release)*
+## [v2.6.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.6.0) — 2026-12-08 *(Latest Release)*
+
+### Hybrid Webcam + WebXR 6-DoF AR Fusion, Hang-Free 180° Posterior Rotation & Superior Pubic Symphysis Fix
+
+#### Added & Improved
+- **Hybrid Webcam CV + WebXR ARCore 6-DoF Fusion (`src/phoneProbe.ts`, `scripts/build_phone_companion.py`, `src/bodyScan.ts`):**
+  - Added an interactive **`👁 Markers` / `📷 Cam`** toggle inside the WebXR ARCore HUD (default ON so the `#d4dae0` anti-bloom ArUco markers stay visible on the S25 screen while the rear camera runs ARCore VIO simultaneously).
+  - Fused live laptop webcam skeleton pelvis-shift tracking into **Mode A (`asis_pubis`)** so sliding or leaning in a chair automatically compensates room-space ARCore coordinates (`xrWebcamPelvisShiftModel`) without needing a paper waistband tag, while gently blending complementary ArUco optical drift correction whenever the markers are in webcam view (`🚀 WebXR+Cam 6-DoF`).
+- **Hang-Free 0° → 90° Lateral → 180° Posterior Rotation & `🧭 Aspect` Override (`src/poseWorker.ts`, `src/bodyScan.ts`, `src/phoneProbe.ts`):**
+  - Updated `isBiomUpright` in the Web Worker to support `90°` lateral profile and `180°` posterior shoulder overlap without failing horizontal span checks, and bounded/throttled `detectHeadlessTorso` (`<= 2` collar passes with `420 ms` cooldown cache) to eliminate multi-pass WASM stalls during back turns.
+  - Added nose-less posterior disambiguation using bilateral shoulder/hip crossing and rotation continuity even when the user's face is occluded or cropped off above the frame, lateral-profile axial torso scale preservation, and a **`🧭 Aspect: Auto / Anterior / Lateral / Posterior`** override chip in `Phone & Vision`.
+- **True Superior Pubic Symphysis & Pelvis Vertical Calibration (`src/bodyScan.ts`, `src/phoneProbe.ts`):**
+  - Introduced `BLAZEPOSE_HIP_MODEL_Y = -0.0060` to account for BlazePose 2D hip landmarks sitting at the trochanteric/low-inguinal line rather than the femoral head center, refined `MODEL_PUBIS_2D` (`y = -0.0080`) to the superior pubic symphysis / pubic crest, and updated torso-to-shoulder synthesis ratios (`MODEL_TORSO_M = 0.415`, `MODEL_SHOULDER_SPAN_M = 0.310`) so `Pubis` and medial groin projections align accurately with clinical anatomy.
+
+---
+
+## [v2.5.1](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1) — 2026-12-08
 
 ### Singularity-Free Upright Probe Tilting (`0°–125°`) for 60 Hz IMU & WebXR ARCore 6-DoF
 

@@ -2,16 +2,16 @@
 
 **Physics-Based 3D Hip & Pelvic Sonoanatomy Simulator with Whole-Skeleton Computer Vision & 60 Hz Smartphone USG Probe Fusion**
 
-[![Latest Release](https://img.shields.io/badge/release-v2.5.1-49b6ff?style=flat-square)](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.6.0-49b6ff?style=flat-square)](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/latest)
 [![Live Simulator](https://img.shields.io/badge/live_simulator-GitHub_Pages-ff8a3d?style=flat-square)](https://sgeoffreycctang.github.io/sonopelvis-v2/)
 [![Standalone HTML](https://img.shields.io/badge/offline_HTML-%3C10_MB_single_file-3ef095?style=flat-square)](https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_v2.html)
 [![Changelog](https://img.shields.io/badge/docs-CHANGELOG-8d99a6?style=flat-square)](./CHANGELOG.md)
 
 ---
 
-## Launch Latest Release (`v2.5.1`)
+## Launch Latest Release (`v2.6.0`)
 
-All live HTML endpoints always track the **latest tagged release** ([`v2.5.1`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1)), while every historical version remains preserved under [**GitHub Tags & Releases**](https://github.com/sgeoffreycctang/sonopelvis-v2/tags):
+All live HTML endpoints always track the **latest tagged release** ([`v2.6.0`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.6.0)), while every historical version remains preserved under [**GitHub Tags & Releases**](https://github.com/sgeoffreycctang/sonopelvis-v2/tags):
 
 - **Desktop 3D + B-Mode Web Simulator (Fast CDN):** <https://sgeoffreycctang.github.io/sonopelvis-v2/>
 - **Standalone Offline Single-File Simulator (`sonopelvis_v2.html`, ~9.0 MB):** <https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_v2.html>
@@ -26,7 +26,7 @@ All live HTML endpoints always track the **latest tagged release** ([`v2.5.1`](h
 
 Rather than playing back pre-recorded video clips, SonoPelvis v2 slices a **154-structure, 23-landmark 3D anatomical mesh** in real time along any 6-DoF transducer plane and runs a **5-stage WebGL2 acoustic convolution pipeline** on the GPU—so sliding, rotating, tilting, or rocking the probe produces continuous, physically faithful B-mode views, anisotropic cortical bone shadowing, fascial specular echoes, and live anatomical annotations.
 
-Learners can scan using a **mouse/trackpad**, a **flipped anti-bloom smartphone USG probe paired with 720p `360×360` ROI webcam CV**, or **webcam-free Android Chrome WebXR ARCore 6-DoF tracking** (Mode A ASIS→Pubis 2-tap and Mode B 3.5 cm waistband tag).
+Learners can scan using a **mouse/trackpad**, a **flipped anti-bloom smartphone USG probe paired with 720p `360×360` ROI webcam CV**, or **Hybrid Webcam + Android Chrome WebXR ARCore 6-DoF fusion** (`🚀 6-DoF AR` Modes A & B working together with webcam pelvis tracking and `#d4dae0` ArUco markers).
 
 ---
 
@@ -58,14 +58,14 @@ Six clinical regional anesthesia & pain presets with step-by-step **traditional 
 | **PHPN** | Posterior Hip Pericapsular Neurolysis | `C5-2` Convex | Posterior transverse-oblique over posterior ilium → slide caudally to **greater sciatic notch** (**piriformis** & medial **sciatic nerve**) → slide laterally toward **greater trochanter** over **superolateral posterior hip capsule**. |
 | **IMA** | Inferomedial Acetabulum Block | `C5-2` Convex | Anteromedial oblique hip view (Scan 1: femoral head & superomedial acetabulum) → slide inferomedially (Scan 2) until femoral head recedes, framing **pectineus**, **obturator externus**, and **inferomedial acetabulum**. |
 
-### 4. Whole-Skeleton CV, Anti-Bloom S25 Probe & WebXR ARCore 6-DoF
+### 4. Whole-Skeleton CV, Anti-Bloom S25 Probe & Hybrid Webcam + WebXR ARCore 6-DoF
 - **Flipped Ergonomic S25 Layout + Soft-White Anti-Bloom Markers (`src/aruco.ts`, `scripts/build_phone_companion.py`):** Controls (`Tare`, `Clutch`, `Freeze`, `Lock`) sit at the **TOP** under your gripping thumb while soft-white `#d4dae0` markers sit flush against the **BOTTOM** charging-port contact edge (`~6 mm` from skin contact) inside a dark bezel `#0b1016` so webcam auto-exposure never blows out the markers.
-- **Primary `RelativeOrientationSensor` + Unit-Quaternion SLERP (`src/phoneProbe.ts`, `src/probe.ts`):** Runs `RelativeOrientationSensor({ frequency: 60, referenceFrame: 'screen' })` with `deviceorientation` fallback and filters on unit quaternions (`QuaternionSlerpFilter`), eliminating `±180°` Euler wraparound whip and duplicate surface lerps.
+- **Primary `RelativeOrientationSensor` + Unit-Quaternion SLERP (`src/phoneProbe.ts`, `src/probe.ts`):** Runs `RelativeOrientationSensor({ frequency: 60, referenceFrame: 'screen' })` with `deviceorientation` fallback, filters on unit quaternions (`QuaternionSlerpFilter`), and decomposes upright (`60°–125°`) probe tilt linearly across the vertical axis without gimbal lockup.
 - **`1280×720` Webcam Capture with `360×360` Native ROI & Yaw Drift Fusion:** Crops `360×360` around the last marker/hand at full 720p resolution (`2.7×` pixel scale, falling back to `640×360` only when lost) and uses dual-marker `estimatePhonePose` to continuously cancel gyroscope yaw drift.
-- **Webcam-Free S25 Chrome WebXR ARCore 6-DoF (`🚀 6-DoF AR`):**
-  - **Mode A (`asis_pubis`, stationary hips):** Tap Right ASIS → Pubis with the bottom probe edge to stream millimeter 3D `(x, y, z)`, quaternion orientation, and inward tissue compression (`pose.press`)—working from any angle, including behind your back for **posterior PHPN**.
+- **Hybrid Webcam CV + Android Chrome WebXR ARCore 6-DoF (`🚀 6-DoF AR`):**
+  - **Simultaneous Markers in AR (`👁 Markers` / `📷 Cam`):** Keeps `#d4dae0` anti-bloom ArUco markers active on screen during WebXR 6-DoF AR so laptop webcam CV compensates **Mode A (`asis_pubis`)** pelvis shifts in your chair and gently corrects optical drift (`🚀 WebXR+Cam 6-DoF`), seamlessly falling back to pure ARCore at any rear-camera angle—including behind your back for **posterior PHPN**.
   - **Mode B (`waist_tag`, moving hips):** Clip the printable **`3.5 cm` Waistband AR Tag** above Right ASIS (`🏷 3.5 cm AR Tag`) so ARCore `image-tracking` tracks 6-DoF probe pose directly relative to your moving pelvis.
-- **Off-Main-Thread MediaPipe Full Worker (`src/poseWorker.ts`) & 19-Joint Whole-Skeleton Lock (`src/bodyScan.ts`):** Zero main-thread AI blocking with **`🔒 Lock Skeleton` (`[L]`)** and optional 2-click **Lap Calibration**.
+- **Hang-Free 360° MediaPipe Full Worker (`src/poseWorker.ts`) & Aligned Pelvic Landmarks (`src/bodyScan.ts`):** Supports smooth `0° → 90° Lateral → 180° Posterior` rotation without nose occlusion stalls, aligns `Pubis` accurately to the superior pubic symphysis, and includes **`🔒 Lock Skeleton` (`[L]`)**, **`🧭 Aspect`** override (`Auto / Anterior / Lateral / Posterior`), and optional **Lap Calibration**.
 
 ---
 
@@ -131,6 +131,6 @@ python3 scripts/build_standalone.py
 
 ## Releases & Changelog
 
-- **Latest Release:** [`v2.5.1`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1) *(linked directly by the live GitHub Pages HTML and `⬇ Save HTML` standalone bundle)*
+- **Latest Release:** [`v2.6.0`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.6.0) *(linked directly by the live GitHub Pages HTML and `⬇ Save HTML` standalone bundle)*
 - **All Tagged Versions:** <https://github.com/sgeoffreycctang/sonopelvis-v2/tags>
 - **Detailed Release Notes:** See [**`CHANGELOG.md`**](./CHANGELOG.md)

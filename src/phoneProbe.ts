@@ -16,6 +16,7 @@ import {
   drawBodyAROverlay,
   ensurePoseWorkerClient,
   renderSyntheticBodyScanFrame,
+  type AspectOverride,
   type BodyAspect,
   type BodyScanEstimate,
   type PointXY,
@@ -748,6 +749,7 @@ export class HostPhoneTracker {
   private btnTare!: HTMLButtonElement;
   private btnMount!: HTMLButtonElement;
   private btnFlipLr!: HTMLButtonElement;
+  private btnAspect!: HTMLButtonElement;
   private btnCloud!: HTMLButtonElement;
   private chkSyncCam!: HTMLInputElement;
   private sensSlider!: HTMLInputElement;
@@ -830,7 +832,7 @@ export class HostPhoneTracker {
   private keyDownFn: ((e: KeyboardEvent) => void) | null = null;
   private keyUpFn: ((e: KeyboardEvent) => void) | null = null;
 
-  // WebXR ARCore 6-DoF state
+  // WebXR ARCore 6-DoF + Webcam Hybrid Fusion state
   private xrActive = false;
   private xrMode: 'asis_pubis' | 'waist_tag' | null = null;
   private xrLastPktMs = 0;
@@ -843,6 +845,11 @@ export class HostPhoneTracker {
   private xrPitchOffsetDeg: number | null = null;
   private xrRockOffsetDeg = 0;
   private xrLastCalKey = '';
+  private xrCalWebcamRef: { hipPx: PointXY; pxPerM: number; tsSec: number } | null = null;
+  private xrWebcamPelvisShiftModel = new THREE.Vector3();
+  private xrWebcamFiducialOffsetModel = new THREE.Vector3();
+  private xrHybridCamUsed = false;
+  private xrHybridLastCamMs = 0;
 
   // 1280x720 ROI crop & optical yaw-drift fusion state
   private fullFrameCanvas: HTMLCanvasElement;
@@ -944,6 +951,7 @@ export class HostPhoneTracker {
           <div class="pp-opts">
             <button id="ppMountBtn" class="chip">Facing Me (Mirror)</button>
             <button id="ppFlipLrBtn" class="chip" title="Swap Left/Right hip if your webcam driver pre-mirrors video">⇄ Swap L/R Hip</button>
+            <button id="ppAspectBtn" type="button" class="chip" title="Auto-detect Anterior/Lateral/Posterior body orientation or lock a specific aspect">🧭 Aspect: Auto</button>
             <label class="pp-sync"><input id="ppSyncCam" type="checkbox" checked /> Sync 3D View</label>
             <label class="pp-sens">
               <span>Sens</span>
@@ -973,6 +981,7 @@ export class HostPhoneTracker {
     this.btnTare = this.drawer.querySelector('#ppTareBtn') as HTMLButtonElement;
     this.btnMount = this.drawer.querySelector('#ppMountBtn') as HTMLButtonElement;
     this.btnFlipLr = this.drawer.querySelector('#ppFlipLrBtn') as HTMLButtonElement;
+    this.btnAspect = this.drawer.querySelector('#ppAspectBtn') as HTMLButtonElement;
     this.btnCloud = this.drawer.querySelector('#ppCloudBtn') as HTMLButtonElement;
     this.chkSyncCam = this.drawer.querySelector('#ppSyncCam') as HTMLInputElement;
     this.sensSlider = this.drawer.querySelector('#ppSens') as HTMLInputElement;
@@ -1013,6 +1022,7 @@ export class HostPhoneTracker {
     }
     this.btnLockSkel.hidden = !isBody;
     this.btnLapCal.hidden = !isBody;
+    this.btnAspect.hidden = !isBody;
   }
 
   private bindEvents(): void {
@@ -1088,6 +1098,30 @@ export class HostPhoneTracker {
       this.btnFlipLr.classList.toggle('on', next);
       try { localStorage.setItem('sp2_flip_lr', next ? '1' : '0'); } catch {}
       this.lastBodyAspect = null;
+    };
+    const ASPECT_ORDER: AspectOverride[] = ['auto', 'ANTERIOR', 'LATERAL', 'POSTERIOR'];
+    this.btnAspect.onclick = () => {
+      const cur = this.bodyMapper.getAspectOverride();
+      const next = ASPECT_ORDER[(ASPECT_ORDER.indexOf(cur) + 1) % ASPECT_ORDER.length];
+      this.bodyMapper.setAspectOverride(next);
+      this.btnAspect.textContent =
+        next === 'auto'
+          ? '🧭 Aspect: Auto'
+          : next === 'ANTERIOR'
+            ? '🧭 Anterior'
+            : next === 'LATERAL'
+              ? '🧭 Lateral'
+              : '🧭 Posterior';
+      this.btnAspect.classList.toggle('on', next !== 'auto');
+      if (next !== 'auto') {
+        this.lastBodyAspect = next;
+        if (this.syncCamera) {
+          const cp = aspectCameraPose(next);
+          this.cb.onBodyAspectChanged?.(next, cp.pos, cp.target);
+        }
+      } else {
+        this.lastBodyAspect = null;
+      }
     };
     this.chkSyncCam.onchange = () => {
       this.syncCamera = this.chkSyncCam.checked;
@@ -1276,6 +1310,11 @@ export class HostPhoneTracker {
     this.xrPitchOffsetDeg = null;
     this.xrRockOffsetDeg = 0;
     this.xrLastCalKey = '';
+    this.xrCalWebcamRef = null;
+    this.xrWebcamPelvisShiftModel.set(0, 0, 0);
+    this.xrWebcamFiducialOffsetModel.set(0, 0, 0);
+    this.xrHybridCamUsed = false;
+    this.xrHybridLastCamMs = 0;
     this.qImuFilter.reset();
     this.fx.reset();
     this.fy.reset();
@@ -1711,6 +1750,10 @@ export class HostPhoneTracker {
     this.xrPitchOffsetDeg = null;
     this.xrRockOffsetDeg = 0;
     this.xrLastCalKey = '';
+    this.xrCalWebcamRef = null;
+    this.xrWebcamPelvisShiftModel.set(0, 0, 0);
+    this.xrWebcamFiducialOffsetModel.set(0, 0, 0);
+    this.xrHybridLastCamMs = 0;
     this.optBaseAngles = { ...this.optAngles };
     this.frozenAngles = { rotate: 0, tilt: 0, rock: 0 };
     this.fx.reset(0, nowSec);
@@ -1883,6 +1926,10 @@ export class HostPhoneTracker {
     } else if (this.xrActive) {
       this.xrActive = false;
       this.xrMode = null;
+      this.xrCalWebcamRef = null;
+      this.xrWebcamPelvisShiftModel.set(0, 0, 0);
+      this.xrWebcamFiducialOffsetModel.set(0, 0, 0);
+      this.xrHybridLastCamMs = 0;
     }
 
     // Seamless Clutch Release: adjust qTare / body offsets so pose stays identical -> 0 jump
@@ -2303,7 +2350,7 @@ export class HostPhoneTracker {
     this.xrLastPktMs = nowMs;
 
     const MODEL_ASIS_3D = new THREE.Vector3(-0.0386, 0.0800, 0.0579);
-    const MODEL_PUBIS_3D = new THREE.Vector3(0.0780, -0.0150, 0.0512);
+    const MODEL_PUBIS_3D = new THREE.Vector3(0.0780, -0.0080, 0.0512);
     const TAG_ORIGIN_MODEL = new THREE.Vector3(-0.0386, 0.1250, 0.0600);
 
     let R_to_model = new THREE.Matrix4();
@@ -2376,6 +2423,19 @@ export class HostPhoneTracker {
       }
     }
 
+    const calKey = xr.mode === 'asis_pubis'
+      ? `A:${xr.asis?.map((v) => v.toFixed(3)).join(',')}|${xr.pubis?.map((v) => v.toFixed(3)).join(',')}`
+      : 'B:waist_tag';
+    const calChanged = calKey !== this.xrLastCalKey;
+    if (calChanged) {
+      this.xrWebcamPelvisShiftModel.set(0, 0, 0);
+      this.xrWebcamFiducialOffsetModel.set(0, 0, 0);
+      this.xrHybridLastCamMs = 0;
+      this.xrCalWebcamRef = this.lastBodyEstimate?.valid
+        ? { hipPx: { ...this.lastBodyEstimate.hipCenterPx }, pxPerM: this.lastBodyEstimate.pxPerMeter, tsSec: nowMs / 1000 }
+        : null;
+    }
+
     const releaseClutchNow = !isClutchNow && this.xrClutchActive;
     if (isClutchNow) {
       if (!this.xrClutchActive) {
@@ -2394,7 +2454,16 @@ export class HostPhoneTracker {
     this.xrHasLastTarget = true;
     if (this.frozen) return;
 
+    const hasCamFusion = this.xrHybridLastCamMs > 0;
+    const camFusionLive = hasCamFusion && (nowMs - this.xrHybridLastCamMs) < 2500;
     const tipModel = rawTipModel.clone().add(this.xrClutchOffsetModel);
+    if (xr.mode === 'asis_pubis' && hasCamFusion) {
+      tipModel.sub(this.xrWebcamPelvisShiftModel);
+    }
+    if (hasCamFusion) {
+      tipModel.add(this.xrWebcamFiducialOffsetModel);
+    }
+
     const qXr = new THREE.Quaternion(xr.q[0], xr.q[1], xr.q[2], xr.q[3]).normalize();
     // Physical probe orientation: -X_phone = Medial (+lat), +X_phone (orange notch) = Lateral (-lat), +Y_phone = handle up
     const latModel = new THREE.Vector3(-1, 0, 0).applyQuaternion(qXr).applyMatrix4(R_to_model).normalize();
@@ -2456,10 +2525,7 @@ export class HostPhoneTracker {
       : (this.xrPitchOffsetDeg ?? 0);
     const rawRockDeg = Math.asin(THREE.MathUtils.clamp(latModel.dot(baseBeam), -0.99, 0.99)) * (180 / Math.PI);
 
-    const calKey = xr.mode === 'asis_pubis'
-      ? `A:${xr.asis?.map((v) => v.toFixed(3)).join(',')}|${xr.pubis?.map((v) => v.toFixed(3)).join(',')}`
-      : 'B:waist_tag';
-    if (calKey !== this.xrLastCalKey || this.xrPitchOffsetDeg === null) {
+    if (calChanged || this.xrPitchOffsetDeg === null) {
       this.xrLastCalKey = calKey;
       this.xrPitchOffsetDeg = rawPitchDeg;
       this.xrRockOffsetDeg = rawRockDeg;
@@ -2491,8 +2557,13 @@ export class HostPhoneTracker {
     this.hasEmittedPose = true;
     this.cb.onUserMovedProbe();
     this.cb.onPoseChanged();
+    const xrSrcTag = hasCamFusion
+      ? (xr.mode === 'waist_tag'
+          ? '🚀 WebXR+Cam Tag'
+          : (camFusionLive ? '🚀 WebXR+Cam 6-DoF' : '🚀 WebXR+Cam (Hold)'))
+      : (xr.mode === 'waist_tag' ? '🚀 WebXR Tag' : '🚀 WebXR 6-DoF');
     this.telemetryEl.textContent =
-      `${this.lastBodyZone} · 🚀 WebXR ${xr.mode === 'waist_tag' ? 'Tag' : '6-DoF'} · Press:${pressRounded.toFixed(0)}mm · R:${this.cb.pose.rotate.toFixed(0)}° T:${this.cb.pose.tilt.toFixed(0)}°`;
+      `${this.lastBodyZone} · ${xrSrcTag} · Press:${pressRounded.toFixed(0)}mm · R:${this.cb.pose.rotate.toFixed(0)}° T:${this.cb.pose.tilt.toFixed(0)}°`;
   }
 
   /** Frame-rate-independent 60/120 Hz damped interpolation of probe surface contact & normal. */
@@ -2631,6 +2702,46 @@ export class HostPhoneTracker {
       this.lastBodyPhiDeg = est.phiViewDeg;
 
       target = this.bodyMapper.projectToRightHipSkin(est, this.cb.skin, smoothSkinNormal, nowSec);
+
+      if (xrLive) {
+        if (this.xrMode === 'asis_pubis') {
+          if (!this.xrCalWebcamRef) {
+            this.xrCalWebcamRef = {
+              hipPx: { ...est.hipCenterPx },
+              pxPerM: est.pxPerMeter,
+              tsSec: nowSec,
+            };
+          } else if (est.trackingQuality !== 'HELD') {
+            const dPxX = est.hipCenterPx.x - this.xrCalWebcamRef.hipPx.x;
+            const dPxY = est.hipCenterPx.y - this.xrCalWebcamRef.hipPx.y;
+            const dMedM = (dPxX * est.uMedPx.x + dPxY * est.uMedPx.y) / est.pxPerMeter;
+            const dCranM = (dPxX * est.uCranPx.x + dPxY * est.uCranPx.y) / est.pxPerMeter;
+            const phiR = THREE.MathUtils.degToRad(est.phiViewDeg);
+            const shiftGoal = new THREE.Vector3(
+              THREE.MathUtils.clamp(dMedM * Math.cos(phiR), -0.25, 0.25),
+              THREE.MathUtils.clamp(dCranM, -0.25, 0.25),
+              THREE.MathUtils.clamp(-dMedM * Math.sin(phiR), -0.25, 0.25)
+            );
+            this.xrWebcamPelvisShiftModel.lerp(shiftGoal, 0.40);
+            this.xrHybridCamUsed = true;
+            this.xrHybridLastCamMs = performance.now();
+          }
+        }
+        if (est.probeSource === 'aruco' && target && this.xrHasLastTarget) {
+          const baseTip = this.xrLastTargetModel.clone().add(this.xrClutchOffsetModel);
+          if (this.xrMode === 'asis_pubis') baseTip.sub(this.xrWebcamPelvisShiftModel);
+          const resid = new THREE.Vector3(
+            target.point.x - baseTip.x,
+            target.point.y - baseTip.y,
+            0
+          );
+          if (resid.length() <= 0.085) {
+            this.xrWebcamFiducialOffsetModel.lerp(resid, 0.22);
+            this.xrHybridCamUsed = true;
+            this.xrHybridLastCamMs = performance.now();
+          }
+        }
+      }
     }
 
     const lapPrompt =
@@ -2649,7 +2760,8 @@ export class HostPhoneTracker {
       target,
       markers,
       this.lapClick1,
-      lapPrompt
+      lapPrompt,
+      xrLive ? '🚀6DoF+CAM' : null
     );
 
     const isClutch = this.prevClutch || this.spaceClutch;
@@ -2900,6 +3012,10 @@ export class HostPhoneTracker {
       roiUsedLastFrame: this.roiUsedLastFrame,
       xrActive: this.xrActive,
       xrMode: this.xrMode,
+      aspectOverride: this.bodyMapper.getAspectOverride(),
+      xrHybridCamUsed: this.xrHybridCamUsed,
+      xrWebcamPelvisShiftMm: this.xrWebcamPelvisShiftModel.toArray().map((v) => Number((v * 1000).toFixed(2))),
+      xrWebcamFiducialOffsetMm: this.xrWebcamFiducialOffsetModel.toArray().map((v) => Number((v * 1000).toFixed(2))),
       currentPressMm: this.cb.pose.press,
       lastOptPos: this.lastOptPos,
       currentSurface: this.currentSurface.toArray(),

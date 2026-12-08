@@ -36,6 +36,8 @@ let visionFileset: any = null;
 let activeModelUrl = '';
 let activeDelegate: 'CPU' | 'GPU' = 'CPU';
 let lastVideoTs = -1;
+let lastSeededAttemptMs = -9999;
+let lastSeededCache: { lm: Lm2D[]; worldLm: Lm2D[]; tsMs: number } | null = null;
 
 const rawCanvas = new OffscreenCanvas(WORK_W, WORK_H);
 const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true })!;
@@ -43,7 +45,7 @@ const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true })!;
 const seedCanvas = new OffscreenCanvas(WORK_W, WORK_H);
 const seedCtx = seedCanvas.getContext('2d', { willReadFrequently: true })!;
 
-/** Strict biomechanical check: shoulders MUST sit meaningfully above hips (rejects upside-down & collapsed chest hallucinations). */
+/** Strict biomechanical check: shoulders MUST sit meaningfully above hips (supports 90° lateral profile & 180° posterior turns). */
 function isBiomUpright(lm: Lm2D[] | undefined | null): boolean {
   if (!lm || lm.length < 25) return false;
   const ls = lm[11], rs = lm[12], lh = lm[23], rh = lm[24];
@@ -51,19 +53,24 @@ function isBiomUpright(lm: Lm2D[] | undefined | null): boolean {
 
   const lsV = ls.visibility ?? 0;
   const rsV = rs.visibility ?? 0;
-  if (Math.max(lsV, rsV) < 0.18 || Math.min(lsV, rsV) < 0.08) return false;
+  const lhV = lh.visibility ?? 0;
+  const rhV = rh.visibility ?? 0;
+  if (Math.max(lsV, rsV) < 0.20) return false;
+  if (Math.min(lsV, rsV) < 0.08 && Math.max(lhV, rhV) < 0.18) return false;
 
-  const shMidY = (ls.y + rs.y) * 0.5;
-  const hipMidY = (lh.y + rh.y) * 0.5;
+  const shMidY = (lsV >= 0.10 && rsV >= 0.10) ? (ls.y + rs.y) * 0.5 : (lsV >= rsV ? ls.y : rs.y);
+  const hipMidY = (lhV >= 0.10 && rhV >= 0.10) ? (lh.y + rh.y) * 0.5 : (lhV >= rhV ? lh.y : rh.y);
   const shSpan = Math.hypot(ls.x - rs.x, ls.y - rs.y);
+  const shDx = Math.abs(ls.x - rs.x);
+  const shDy = Math.abs(ls.y - rs.y);
   const torsoDy = hipMidY - shMidY;
 
   // Reject upside-down poses (hipMidY <= shMidY), collapsed chest-hips, or tiny miniature arm hallucinations
-  if (shSpan < 0.075 || shMidY > 0.72 || shMidY < -0.22) return false;
-  if (torsoDy < Math.max(0.16, shSpan * 0.68)) return false;
+  if (shMidY > 0.72 || shMidY < -0.22) return false;
+  if (torsoDy < Math.max(0.14, shSpan * 0.62)) return false;
 
-  // Shoulder line cannot be near-vertical (>62 deg tilt indicates sideways arm hallucination)
-  if (Math.abs(ls.y - rs.y) > Math.abs(ls.x - rs.x) * 1.85 + 0.04) return false;
+  // Shoulder line cannot be near-vertical when shoulders are separated horizontally (lateral profile shDx ~ 0 is valid)
+  if (shDx > 0.065 ? (shDy > shDx * 1.85 + 0.05) : (shDy > 0.18)) return false;
 
   // If knees have high confidence, they cannot sit above the hips
   const lk = lm[25], rk = lm[26];
@@ -237,6 +244,12 @@ self.onmessage = async (ev: MessageEvent) => {
   const msg = ev.data;
   if (!msg || typeof msg !== 'object') return;
 
+  if (msg.type === 'reset') {
+    lastSeededAttemptMs = -9999;
+    lastSeededCache = null;
+    return;
+  }
+
   if (msg.type === 'init') {
     try {
       const { wasmBase, modelUrls, preferCpu } = msg as {
@@ -319,14 +332,25 @@ self.onmessage = async (ev: MessageEvent) => {
       const candLm = res.landmarks?.[0] as Lm2D[] | undefined;
 
       if (candLm && isBiomUpright(candLm)) {
+        lastSeededCache = null;
         const worldLm = (res.worldLandmarks?.[0] as Lm2D[] | undefined) ?? candLm;
         (self as any).postMessage({ type: 'pose', seq, lm: candLm, worldLm, seeded: false });
         return;
       }
 
-      // Close-up torso/pelvis fallback (head above top of frame or Stage-1 inverted ROI)
+      // Throttled close-up torso/pelvis fallback (head above top of frame or Stage-1 inverted ROI)
+      if (intTs - lastSeededAttemptMs < 420) {
+        if (lastSeededCache && intTs - lastSeededCache.tsMs < 900) {
+          (self as any).postMessage({ type: 'pose', seq, lm: lastSeededCache.lm, worldLm: lastSeededCache.worldLm, seeded: true });
+        } else {
+          (self as any).postMessage({ type: 'pose', seq, lm: null, worldLm: null, seeded: false });
+        }
+        return;
+      }
+      lastSeededAttemptMs = intTs;
       const rec = await detectHeadlessTorso(rawImg, hintTorsoX);
       if (rec) {
+        lastSeededCache = { lm: rec.lm, worldLm: rec.worldLm, tsMs: intTs };
         (self as any).postMessage({ type: 'pose', seq, lm: rec.lm, worldLm: rec.worldLm, seeded: true });
       } else {
         (self as any).postMessage({ type: 'pose', seq, lm: null, worldLm: null, seeded: false });
