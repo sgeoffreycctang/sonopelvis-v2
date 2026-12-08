@@ -1,0 +1,95 @@
+# Changelog
+
+All notable changes to **SonoPelvis v2** are documented in this file.  
+Live HTML builds ([Web Simulator](https://sgeoffreycctang.github.io/sonopelvis-v2/), [Standalone `sonopelvis_v2.html`](https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_v2.html), and [Phone Probe `sonopelvis_phone_probe.html`](https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_phone_probe.html)) always track the **latest tagged release**, while earlier milestones remain accessible via [GitHub Tags](https://github.com/sgeoffreycctang/sonopelvis-v2/tags).
+
+---
+
+## [v2.4.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.4.0) — 2026-12-08 *(Latest Release)*
+
+### Whole-Skeleton Biomechanical Lock, Off-Thread Vision Worker & Smooth 60 Hz USG Probe Motion
+
+#### Added
+- **Dedicated Off-Main-Thread Vision Web Worker (`src/poseWorker.ts`):**
+  - Upgraded body pose tracking to `pose_landmarker_full.task` running inside an inline Classic Web Worker (`PoseWorkerClient`) with zero-copy `ImageBitmap` transfer and backpressure (`~22 Hz` max submit rate), eliminating main-thread UI stalls (`0 ms` main-thread AI blocking).
+  - Added strict biomechanical upright pose validation (`isBiomUpright`) and automatic top-letterbox neckline seeding (`detectHeadlessTorso` with multi-anchor collar evaluation) so close-up torso/groin webcam framing that crops the user's head never hallucinates upside-down chest or sideways forearm landmarks.
+- **19-Joint Whole-Skeleton Synthesis & Kinematic Lock (`src/bodyScan.ts`):**
+  - Synthesizes a coupled 19-landmark anatomical skeleton (`head`, `neck`, `sternum`, `umbilicus`, `pelvisMid`, `r/lShoulder`, `r/lElbow`, `r/lWrist`, `r/lHand`, `r/lHip`, `r/lAsis`, `pubis`, `rTrochanter`, `r/lKnee`) rendered live in `drawBodyAROverlay`.
+  - Multi-ruler anatomical scale fusion combining shoulder girdle, axial torso, inter-hip, and femoral lengths (`68%` observed hips + `32%` shoulder-spine kinematic prior).
+  - Kinematic jump/outlier gate holds the locked skeleton steadily for up to `12 s` across hand/phone self-occlusion and requires `8` consistent frames before re-anchoring to a new user position.
+  - **`🔒 Lock Skeleton` (`[L]`) Toggle Button (`#ppLockSkelBtn`):** Allows freezing the synthesized body skeleton 100% in place once aligned so pelvic anatomy never shifts while scanning.
+  - Native-resolution `320×320` ArUco ROI boost around the scanning hand/hip when webcam video resolution is `>= 960×720`.
+- **GitHub Documentation & Release Linking:**
+  - Added comprehensive project introduction in `README.md`, full release history in `CHANGELOG.md`, clickable `v2.4.0` latest-release header badge (`#verBadge`), and direct `⬇ Save HTML` latest standalone HTML download on the hosted web app.
+
+#### Improved & Fixed
+- **60/120 Hz Anti-Jitter USG Probe Smoothing (`src/phoneProbe.ts`, `src/bodyScan.ts`, `src/probe.ts`):**
+  - Added cascaded 2D/3D low-jitter `OneEuroFilter` tuning, 3D skin-surface normal filtering, a `0.36 m/s` physiological hand-speed slew clamp, a `< 0.22 mm` stationary deadband (`< 0.18 mm` max tremor jitter), and frame-rate-independent exponential damping (`stepSmoothBodyPose`) between 30 Hz webcam frames.
+  - Gated `processFrame` canvas readback to new video frames (`~30 Hz`) to eliminate redundant CPU/GPU readbacks on 120 Hz ProMotion displays.
+  - Updated pelvic-workspace hand selector to reject raised keyboard/mouse arms (`yRelM > 0.22 m`) while supporting both ipsilateral right-hand and contralateral left-hand groin scanning, and ensured ipsilateral elbow/wrist chains swap cleanly alongside L/R shoulders.
+
+---
+
+## [v2.3.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.3.0) — 2026-12-08
+
+### Resilient Computer Vision, Multi-Crop QR Pairing & Physical USG Transducer Mobile App
+
+#### Added
+- **Physical USG Transducer Smartphone UI (`scripts/build_phone_companion.py`, `public/sonopelvis_phone_probe.html`):**
+  - Redesigned the mobile companion to mimic a real curvilinear ultrasound probe with a curved **Acoustic Lens / Footprint Contact Cap** at the charging-port edge, a physical **橙 Lateral Marker** edge rail, and a live `ROT / TILT / ROCK` inclinometer.
+- **Dual-Engine Screen Wake Lock & High-Brightness Lock:**
+  - Combines `navigator.wakeLock.request('screen')` (with automatic `visibilitychange` re-acquisition) and a continuous silent MP4 `NoSleep` fallback engine plus a pure-white high-contrast beacon backdrop so mobile screens never dim or time out during scanning.
+- **1.2s Hold-to-Unlock Accidental-Touch Lock Shield:**
+  - Full-screen touch lock (`🔒 Lock Screen Touch` + auto-lock prompt once paired) blocks accidental palm/thumb taps on `Tare`, `Freeze`, `Grip`, or `Pair` while keeping 60 Hz gyroscope streaming and the optical ArUco beacon active.
+- **Multi-Crop + Native `BarcodeDetector` Mobile QR Scanner & Enlarged Desktop QR Modal:**
+  - Upgraded mobile camera/photo QR decoding to combine native OS `BarcodeDetector` with multi-scale centered/quadrant `jsQR` passes, and made the desktop Pairing QR click-to-enlarge (`300 px` modal).
+
+#### Improved & Fixed
+- **3-Pass Anti-Bloom / Glare ArUco Fiducial Detector (`src/aruco.ts`):**
+  - Added bright-screen OLED/LCD bloom threshold pass, `2×` center-ROI upsampling for small distant markers (`10×10 px`), relaxed screen-glare contrast gates, and seamless optical fiducial 6-DoF fallback in Body Self-Scan mode.
+- **Seated & Occluded Pelvis Recovery:**
+  - Added upper-body pelvis synthesis when seated at a laptop desk, single-hip self-occlusion completion when the scanning hand covers the right groin, and WebRTC keepalive (`ping/pong`) auto-reconnect.
+
+---
+
+## [v2.2.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.2.0) — 2026-12-08
+
+### Traditional Procedural Ultrasound Block Sequences & View-First Defaults
+
+#### Changed
+- **Clinically Representative Traditional Sweep Sequences (`src/probe.ts`, `src/main.ts`):**
+  - Reviewed and rebuilt all 6 guided procedural sweep sequences (**PENG**, **I-FICB**, **S-FICB**, **IA Hip**, **PHPN**, **IMA**) to follow traditional clinical sonographic scout pathways (e.g., ASIS → AIIS → medial rotation onto AIIS–IPE groove for PENG; posterior ilium → greater sciatic notch / piriformis / sciatic nerve → lateral slide toward greater trochanter for PHPN; oblique femoral head Scan 1 → inferomedial acetabulum Scan 2 for IMA).
+- **Optional Needle & Injectate Dynamics (Off by Default):**
+  - Kept focus on sonographic view acquisition by defaulting **Block Needle** (`#needleOn`) and **Injectate** (`0 mL`) to **off**, preserving interactive needle advancement and hydrodissection simulation as an optional toggle in `🎛 Controls`.
+
+---
+
+## [v2.1.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.1.0) — 2026-12-07
+
+### Anatomical Parity, 3D Layer Ergonomics, Continuous Annotations & Docked Vision Tab
+
+#### Added & Changed
+- **Rightmost `📱 Phone & Vision` Sidebar Tab (`index.html`, `src/main.ts`, `src/style.css`):**
+  - Moved the QR pairing card and webcam AR vision overlay into a dedicated rightmost sidebar tab (`🎛 Controls` | `📱 Phone & Vision`) so they never obscure the central B-mode sonoanatomy display.
+- **Toggleable `✂ Cross-Section Cut` & `☑ Select All` / `✕ Clear All` Layers:**
+  - Made the 3D scan-plane cutaway slice an explicit toggle (off by default so half the pelvis is not removed while scanning) and added `Select All` / `Clear All` buttons for 3D anatomical layer groups.
+- **Continuous Real-Time B-Mode Annotations (`src/display.ts`, `src/main.ts`):**
+  - Removed probe-motion debounce hiding so right-sided sonographic structure labels update and track continuously while sliding, tilting, or rotating the probe.
+
+#### Fixed
+- **Front-Facing Webcam Right/Left Hip Parity (`src/bodyScan.ts`, `src/phoneProbe.ts`):**
+  - Corrected unmirrored front-facing webcam L/R coordinate parity so the user's physical **Right Hip** is consistently recognized as the Right Hip, and added a persistent `⇄ Swap L/R Hip` override for pre-mirrored webcam drivers.
+- **Disabled Jittery Auto-Probe Pressure:**
+  - Disabled automatic webcam-driven subcutaneous pressure modulation during Body Self-Scan to eliminate vertical B-mode compression jitter.
+
+---
+
+## [v2.0.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.0.0) — 2026-12-07
+
+### Initial SonoPelvis v2 Release
+
+#### Added
+- **5-Stage WebGL2 Physically-Based Ultrasound Simulator (`src/usSim.ts`, `src/display.ts`):** Real-time RF scatter, specular reflection, cumulative two-way attenuation/shadowing, lateral PSF, Gabor pulse speckle, TGC, and convex/linear scan conversion.
+- **154-Structure 3D Hip & Pelvis Anatomical Model (`public/models/hip_v2.glb`):** Meshopt-compressed 3D atlas with 23 bony landmarks and acoustic tissue impedance/attenuation mappings.
+- **6-DoF Smartphone Probe + Webcam Tracking (`src/phoneProbe.ts`, `src/bodyScan.ts`, `src/aruco.ts`):** MediaPipe Right-Hip Body Self-Scan, `4×4` Dual-Marker ArUco optical pose estimation, and 60 Hz smartphone IMU fusion via PeerJS WebRTC, LAN HTTPS (`serve_https.py`), and `BroadcastChannel`.
+- **Single-File Offline Builder (`scripts/build_standalone.py`):** Packages the complete 3D simulator, shaders, and gzipped anatomical GLB into a single `< 10 MB` offline HTML file (`sonopelvis_v2.html`).
