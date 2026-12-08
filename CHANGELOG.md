@@ -5,7 +5,27 @@ Live HTML builds ([Web Simulator](https://sgeoffreycctang.github.io/sonopelvis-v
 
 ---
 
-## [v2.4.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.4.0) — 2026-12-08 *(Latest Release)*
+## [v2.5.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.0) — 2026-12-08 *(Latest Release)*
+
+### Flipped S25 Anti-Bloom Probe UI, Screen-Referenced Quaternion SLERP, 720p `360×360` ROI & WebXR ARCore 6-DoF
+
+#### Added & Changed
+- **Priority 1 — Flipped Ergonomic Phone UI Layout & Soft-White Anti-Bloom Markers (`scripts/build_phone_companion.py`, `src/phoneProbe.ts`, `src/style.css`, `src/aruco.ts`, `src/bodyScan.ts`):**
+  - Moved `.ctrl-deck` (`Tare`, `Clutch`, `Freeze`, `Lock`) to the **TOP** of the smartphone screen and flush-anchored `#markerStage` against the **BOTTOM** charging-port edge (`~6 mm` skin contact offset matching `bodyScan.ts`).
+  - Changed `#touchLockShield` to cover ONLY the top interactive control deck so thumb grip and lock screen never obstruct optical ArUco markers at the bottom edge.
+  - Replaced pure `#ffffff` marker fill with soft-white **`#d4dae0`** inside dark bezel `#0b1016` so webcam auto-exposure does not blow out markers.
+- **Priority 2 — Primary `RelativeOrientationSensor` + Unit-Quaternion SLERP (`scripts/build_phone_companion.py`, `src/phoneProbe.ts`, `src/probe.ts`):**
+  - Started `new RelativeOrientationSensor({ frequency: 60, referenceFrame: 'screen' })` first, falling back cleanly to `deviceorientation` if unavailable.
+  - Replaced scalar Euler `OneEuroFilter` on IMU angles with `QuaternionSlerpFilter` on unit quaternions (plus vertical-beam gimbal yaw guard), eliminating `±180°` wraparound whip, and removed redundant duplicate lerps in `ProbePose.setBodySurfacePose`.
+- **Priority 3 — `1280×720` Webcam Capture with `360×360` Native ROI & Optical Yaw Drift Fix (`src/phoneProbe.ts`):**
+  - Upgraded `startWebcam` to `1280×720` and implemented `detectMarkersRoiFirst` to search a native `360×360` ROI crop centered on the last detected marker/hand (`2.7×` pixel scale), falling back to decimated `640×360` full-frame only when lost.
+  - Enabled dual-marker `estimatePhonePose` inside `processBodyFrame` to gently cancel gyro yaw drift whenever both markers are visible.
+- **Priority 4 — Webcam-Free Android Chrome WebXR ARCore 6-DoF Mode (`scripts/build_phone_companion.py`, `src/phoneProbe.ts`):**
+  - Added `🚀 6-DoF AR` toggle inside `sonopelvis_phone_probe.html` supporting **Mode A (`asis_pubis`)** 2-tap local pelvic registration (working at any orientation including behind the back for posterior **PHPN**) and **Mode B (`waist_tag`)** `3.5 cm` ARCore `image-tracking` moving-hip mode (`🏷 3.5 cm AR Tag` printable modal on desktop), streaming millimeter 3D position, quaternion orientation, and inward tissue compression (`pose.press`).
+
+---
+
+## [v2.4.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.4.0) — 2026-12-08
 
 ### Whole-Skeleton Biomechanical Lock, Off-Thread Vision Worker & Smooth 60 Hz USG Probe Motion
 
