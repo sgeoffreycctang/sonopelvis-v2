@@ -10,7 +10,11 @@ html, body { margin: 0; height: 100%; color: var(--text); overflow: hidden;
 #top { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 24px;
   padding: 0 16px; background: rgba(14, 18, 22, 0.94); border-bottom: 1px solid var(--line); z-index: 3; }
 .brand b { font-size: 17px; letter-spacing: 0.3px; }
-.brand span { margin-left: 10px; color: var(--mute); font-size: 12px; }
+.ver-badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 10px;
+  background: rgba(73, 182, 255, 0.14); border: 1px solid rgba(73, 182, 255, 0.38); color: #8fd3ff;
+  font-size: 11px; font-weight: 600; text-decoration: none; vertical-align: 1px; transition: border-color 0.15s, background 0.15s; }
+.ver-badge:hover { border-color: var(--acc2); background: rgba(73, 182, 255, 0.28); color: #fff; }
+.brand span { margin-left: 8px; color: var(--mute); font-size: 12px; }
 #presets { display: flex; gap: 6px; }
 .chip { border: 1px solid var(--line); background: #1c232b; color: var(--text); padding: 6px 12px; border-radius: 16px;
   font-size: 13px; cursor: pointer; }

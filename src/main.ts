@@ -576,7 +576,14 @@ function buildUI() {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     };
   } else {
-    dlBtn.style.display = 'none';
+    dlBtn.onclick = () => {
+      const a = document.createElement('a');
+      a.href = './sonopelvis_v2.html';
+      a.download = 'sonopelvis_v2.html';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
   }
   for (const el of $('view3d').querySelectorAll('.panel-tools, .layers, .probe-hint')) {
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
