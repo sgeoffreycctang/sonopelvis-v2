@@ -845,6 +845,7 @@ HTML_TEMPLATE = """<!doctype html>
     var gyroActive = false;
     var padActive = false;
     var sensorSource = "idle";
+    var imuRefAngles = null;
     var touchLocked = false;
     var wakeLocked = false;
     var noSleepActive = false;
@@ -871,6 +872,8 @@ HTML_TEMPLATE = """<!doctype html>
       latestNegBeamLocal: [0, 0, 1],
       latestTipInTag: null,
       latestTagTracked: false,
+      latestCamPitch: null,
+      xrRefPitch: null,
       activePayload: null
     };
 
@@ -1368,20 +1371,34 @@ HTML_TEMPLATE = """<!doctype html>
     var relSensorGotReading = false;
     var doeAttached = false;
 
-    function updateReadoutFromQuat(q) {
-      var qx = q[0], qy = q[1], qz = q[2], qw = q[3];
-      var vNegXz = -2 * (qx * qz + qw * qy);
-      var vScreenZ = 1 - 2 * (qx * qx + qy * qy);
-      var vBeamZ = -(2 * (qy * qz - qw * qx));
+    function wrap180(deg) {
+      return ((deg + 540) % 360) - 180;
+    }
+
+    function computeAnglesFromQuat(q) {
+      var vNegX = rotateVecByQuat([-1, 0, 0], q);
+      var vScreen = rotateVecByQuat([0, 0, 1], q);
+      var vBeam = rotateVecByQuat([0, -1, 0], q);
       var r2d = 180 / Math.PI;
-      var rotDeg = -Math.atan2(vNegXz, vScreenZ) * r2d;
-      var tiltDeg = Math.asin(Math.max(-0.99, Math.min(0.99, vBeamZ))) * r2d;
-      imuReadout.textContent = "ROT " + rotDeg.toFixed(0) + "° · TILT " + tiltDeg.toFixed(0) + "°";
+      var sgn = (vScreen[2] - vBeam[2]) >= 0 ? 1 : -1;
+      var signedDenom = sgn * Math.hypot(vScreen[2], vBeam[2]);
+      return {
+        rot: -Math.atan2(vNegX[2], signedDenom) * r2d,
+        tilt: Math.atan2(vBeam[2], vScreen[2]) * r2d
+      };
+    }
+
+    function updateReadoutFromQuat(q) {
+      var cur = computeAnglesFromQuat(q);
+      if (!imuRefAngles) imuRefAngles = { rot: cur.rot, tilt: cur.tilt };
+      var relRot = wrap180(cur.rot - imuRefAngles.rot);
+      var relTilt = wrap180(cur.tilt - imuRefAngles.tilt);
+      imuReadout.textContent = "ROT " + relRot.toFixed(0) + "° · TILT " + relTilt.toFixed(0) + "°";
     }
 
     function applyEulerOrientation(alpha, beta, gamma) {
       quat = w3cEulerToQuat(alpha, beta, gamma);
-      imuReadout.textContent = "ROT " + gamma.toFixed(0) + "° · TILT " + beta.toFixed(0) + "°";
+      updateReadoutFromQuat(quat);
       emitPacket(false);
     }
 
@@ -1492,6 +1509,8 @@ HTML_TEMPLATE = """<!doctype html>
       arHudPanel.hidden = !on;
       xrReticle.hidden = !on;
       markerStage.hidden = on || padActive;
+      xrState.xrRefPitch = null;
+      xrState.latestCamPitch = null;
       if (!on) {
         xrState.activePayload = null;
         xrState.calStep = 0;
@@ -1518,6 +1537,7 @@ HTML_TEMPLATE = """<!doctype html>
         xrState.tap1Ant = xrState.latestNegBeamLocal ? xrState.latestNegBeamLocal.slice() : [0, 0, 1];
         xrState.tap2Pubis = null;
         if (xrState.latestTipInTag) xrState.asisInTag = xrState.latestTipInTag.slice();
+        if (xrState.latestCamPitch !== null) xrState.xrRefPitch = xrState.latestCamPitch;
         xrState.calStep = 1;
         arCalBtn.textContent = "📍 Tap 2: Pubis";
         arCalBtn.className = "ar-hud-btn prim";
@@ -1528,6 +1548,7 @@ HTML_TEMPLATE = """<!doctype html>
         var ant2 = xrState.latestNegBeamLocal || [0, 0, 1];
         var ant1 = xrState.tap1Ant || [0, 0, 1];
         xrState.antHint = normVec3([ant1[0] + ant2[0], ant1[1] + ant2[1], ant1[2] + ant2[2]]);
+        if (xrState.latestCamPitch !== null) xrState.xrRefPitch = xrState.latestCamPitch;
         xrState.calStep = 2;
         arCalBtn.textContent = "↺ Re-Tap ASIS→Pubis";
         arCalBtn.className = "ar-hud-btn done";
@@ -1630,7 +1651,13 @@ HTML_TEMPLATE = """<!doctype html>
 
       sensorSource = "webxr";
       quat = qCam;
-      imuReadout.textContent = usedTag ? "AR Tag 6-DoF ✓" : ("AR 6-DoF " + (xrState.calStep >= 2 ? "Locked" : "Cal " + xrState.calStep + "/2"));
+      var vBeamW = rotateVecByQuat([0, -1, 0], qCam);
+      var vScreenW = rotateVecByQuat([0, 0, 1], qCam);
+      var camPitchDeg = Math.atan2(vBeamW[1], vScreenW[1]) * (180 / Math.PI);
+      xrState.latestCamPitch = camPitchDeg;
+      if (xrState.xrRefPitch === null) xrState.xrRefPitch = camPitchDeg;
+      var xrRelTilt = wrap180(camPitchDeg - xrState.xrRefPitch);
+      imuReadout.textContent = (usedTag ? "AR Tag" : ("AR " + (xrState.calStep >= 2 ? "6-DoF" : "Cal " + xrState.calStep + "/2"))) + " · TILT " + xrRelTilt.toFixed(0) + "°";
       emitPacket(false);
     }
 
@@ -1785,6 +1812,9 @@ HTML_TEMPLATE = """<!doctype html>
     tareBtn.onclick = function () {
       if (touchLocked) return;
       tareSeq++;
+      imuRefAngles = computeAnglesFromQuat(quat);
+      if (xrState.latestCamPitch !== null) xrState.xrRefPitch = xrState.latestCamPitch;
+      if (!xrState.active) updateReadoutFromQuat(quat);
       tareBtn.classList.add("flash");
       setTimeout(function () { tareBtn.classList.remove("flash"); }, 180);
       emitPacket(true);

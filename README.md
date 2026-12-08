@@ -2,16 +2,16 @@
 
 **Physics-Based 3D Hip & Pelvic Sonoanatomy Simulator with Whole-Skeleton Computer Vision & 60 Hz Smartphone USG Probe Fusion**
 
-[![Latest Release](https://img.shields.io/badge/release-v2.5.0-49b6ff?style=flat-square)](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.5.1-49b6ff?style=flat-square)](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/latest)
 [![Live Simulator](https://img.shields.io/badge/live_simulator-GitHub_Pages-ff8a3d?style=flat-square)](https://sgeoffreycctang.github.io/sonopelvis-v2/)
 [![Standalone HTML](https://img.shields.io/badge/offline_HTML-%3C10_MB_single_file-3ef095?style=flat-square)](https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_v2.html)
 [![Changelog](https://img.shields.io/badge/docs-CHANGELOG-8d99a6?style=flat-square)](./CHANGELOG.md)
 
 ---
 
-## Launch Latest Release (`v2.5.0`)
+## Launch Latest Release (`v2.5.1`)
 
-All live HTML endpoints always track the **latest tagged release** ([`v2.5.0`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.0)), while every historical version remains preserved under [**GitHub Tags & Releases**](https://github.com/sgeoffreycctang/sonopelvis-v2/tags):
+All live HTML endpoints always track the **latest tagged release** ([`v2.5.1`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1)), while every historical version remains preserved under [**GitHub Tags & Releases**](https://github.com/sgeoffreycctang/sonopelvis-v2/tags):
 
 - **Desktop 3D + B-Mode Web Simulator (Fast CDN):** <https://sgeoffreycctang.github.io/sonopelvis-v2/>
 - **Standalone Offline Single-File Simulator (`sonopelvis_v2.html`, ~9.0 MB):** <https://sgeoffreycctang.github.io/sonopelvis-v2/sonopelvis_v2.html>
@@ -131,6 +131,6 @@ python3 scripts/build_standalone.py
 
 ## Releases & Changelog
 
-- **Latest Release:** [`v2.5.0`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.0) *(linked directly by the live GitHub Pages HTML and `⬇ Save HTML` standalone bundle)*
+- **Latest Release:** [`v2.5.1`](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1) *(linked directly by the live GitHub Pages HTML and `⬇ Save HTML` standalone bundle)*
 - **All Tagged Versions:** <https://github.com/sgeoffreycctang/sonopelvis-v2/tags>
 - **Detailed Release Notes:** See [**`CHANGELOG.md`**](./CHANGELOG.md)

@@ -5,7 +5,21 @@ Live HTML builds ([Web Simulator](https://sgeoffreycctang.github.io/sonopelvis-v
 
 ---
 
-## [v2.5.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.0) — 2026-12-08 *(Latest Release)*
+## [v2.5.1](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.1) — 2026-12-08 *(Latest Release)*
+
+### Singularity-Free Upright Probe Tilting (`0°–125°`) for 60 Hz IMU & WebXR ARCore 6-DoF
+
+#### Fixed & Improved
+- **Eliminated 90° Vertical Gimbal Dead-Zone & Auto-Zeroed Upright IMU Tilt (`src/phoneProbe.ts`, `scripts/build_phone_companion.py`):**
+  - Replaced `asin(clamp(vBeam.z, -0.99, 0.99))` and `-atan2(vNegX.z, vScreen.z)` with full-circle `atan2(vBeam.z, vScreen.z)` pitch and `signedDenom` roll decomposition so holding the smartphone upright (`60°–120°`) responds linearly (`1:1`) across the vertical axis with zero folding or `0/0` lockup.
+  - Auto-initialized `bodyRotOffset`, `bodyTiltOffset`, and `bodyBeamRefYaw` on the first IMU packet (and on the mobile HUD readout) so upright grips start centered at `0°` tilt immediately without pinning to `-45°`.
+- **Fixed WebXR ARCore 6-DoF Upright Tilting & Radial Contact Raycast (`src/phoneProbe.ts`):**
+  - Added radial-first skin raycasting in `handleXr6Dof` so fanning an upright phone pivots smoothly on the skin contact point instead of skimming off down the thigh.
+  - Corrected phone lateral orientation vector (`-X_phone` = Medial `+lat`, `+X_phone` orange notch = Lateral `-lat`) and replaced un-tared `beamEff.dot(baseBeam) < 0.05` clipping (`tilt = 0°`) / `-65°` saturation with singularity-free tangent-plane fanning decomposition anchored automatically on calibration (`Tap 2` / tag lock) and re-zeroed on `Tare` and `Clutch` release.
+
+---
+
+## [v2.5.0](https://github.com/sgeoffreycctang/sonopelvis-v2/releases/tag/v2.5.0) — 2026-12-08
 
 ### Flipped S25 Anti-Bloom Probe UI, Screen-Referenced Quaternion SLERP, 720p `360×360` ROI & WebXR ARCore 6-DoF
 

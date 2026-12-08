@@ -24,7 +24,7 @@ import {
 } from './bodyScan';
 import { Peer } from 'peerjs';
 import { renderQRCodeSVG } from './qr';
-import { decomposeProbeAngles, ProbePose, smoothSkinNormal } from './probe';
+import { ProbePose, smoothSkinNormal } from './probe';
 import serveHttpsPy from '../serve_https.py?raw';
 import phoneCompanionHtml from '../public/sonopelvis_phone_probe.html?raw';
 
@@ -529,20 +529,32 @@ export function bootControllerUI(): void {
   let relSensorGotReading = false;
   let doeAttached = false;
 
-  const updateReadoutFromQuat = (q: THREE.Quaternion) => {
-    const vNegXz = -2 * (q.x * q.z + q.w * q.y);
-    const vScreenZ = 1 - 2 * (q.x * q.x + q.y * q.y);
-    const vBeamZ = -(2 * (q.y * q.z - q.w * q.x));
+  let imuRefAngles: { rot: number; tilt: number } | null = null;
+  const computeAnglesFromQuat = (q: THREE.Quaternion) => {
+    const vNegX = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
+    const vScreen = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const vBeam = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
     const r2d = 180 / Math.PI;
-    const rotDeg = -Math.atan2(vNegXz, vScreenZ) * r2d;
-    const tiltDeg = Math.asin(Math.max(-0.99, Math.min(0.99, vBeamZ))) * r2d;
-    imuReadout.textContent = `ROT ${rotDeg.toFixed(0)}° · TILT ${tiltDeg.toFixed(0)}°`;
+    const sgn = (vScreen.z - vBeam.z) >= 0 ? 1 : -1;
+    const signedDenom = sgn * Math.hypot(vScreen.z, vBeam.z);
+    return {
+      rot: -Math.atan2(vNegX.z, signedDenom) * r2d,
+      tilt: Math.atan2(vBeam.z, vScreen.z) * r2d,
+    };
+  };
+
+  const updateReadoutFromQuat = (q: THREE.Quaternion) => {
+    const cur = computeAnglesFromQuat(q);
+    if (!imuRefAngles) imuRefAngles = { ...cur };
+    const relRot = wrapDeg180(cur.rot - imuRefAngles.rot);
+    const relTilt = wrapDeg180(cur.tilt - imuRefAngles.tilt);
+    imuReadout.textContent = `ROT ${relRot.toFixed(0)}° · TILT ${relTilt.toFixed(0)}°`;
   };
 
   const applyEulerOrientation = (alpha: number, beta: number, gamma: number) => {
     w3cEulerToQuaternion(alpha, beta, gamma, quat);
     gyroActive = true;
-    imuReadout.textContent = `ROT ${gamma.toFixed(0)}° · TILT ${beta.toFixed(0)}°`;
+    updateReadoutFromQuat(quat);
     emitPacket(false);
   };
 
@@ -828,6 +840,9 @@ export class HostPhoneTracker {
   private xrLastTargetModel = new THREE.Vector3();
   private xrHasLastTarget = false;
   private xrSmoothedPressMm = 10;
+  private xrPitchOffsetDeg: number | null = null;
+  private xrRockOffsetDeg = 0;
+  private xrLastCalKey = '';
 
   // 1280x720 ROI crop & optical yaw-drift fusion state
   private fullFrameCanvas: HTMLCanvasElement;
@@ -1258,6 +1273,9 @@ export class HostPhoneTracker {
     this.xrClutchActive = false;
     this.xrClutchOffsetModel.set(0, 0, 0);
     this.xrHasLastTarget = false;
+    this.xrPitchOffsetDeg = null;
+    this.xrRockOffsetDeg = 0;
+    this.xrLastCalKey = '';
     this.qImuFilter.reset();
     this.fx.reset();
     this.fy.reset();
@@ -1643,19 +1661,25 @@ export class HostPhoneTracker {
   }
 
   private computeRawBodyAngles(q: THREE.Quaternion): { rotate: number; tilt: number; yaw: number } {
-    // Gravity-referenced phone axes in Earth ENU (+Z sky Up):
-    //   bottom charging port (-Y_p) points along ultrasound beam
-    //   left (-X_p) <-> right (+X_p LATERAL) axis rotates wrist angle
+    // Singularity-free full-circle decomposition in Earth ENU (+Z sky Up):
+    //   bottom charging port (-Y_p) tilts through +-180 deg via atan2(vBeam.z, vScreen.z)
+    //   so upright (~90 deg) phone grips never hit an asin dead-zone or fold backward.
     const vNegX = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
     const vScreen = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
     const vBeam = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
     const RAD2DEG = 180 / Math.PI;
-    if (Math.hypot(vBeam.x, vBeam.y) >= 0.15) {
+    const hx = vBeam.x + vScreen.x;
+    const hy = vBeam.y + vScreen.y;
+    if (Math.hypot(hx, hy) >= 0.15) {
+      this.lastValidBodyYaw = Math.atan2(hy, hx) * RAD2DEG;
+    } else if (Math.hypot(vBeam.x, vBeam.y) >= 0.15) {
       this.lastValidBodyYaw = Math.atan2(vBeam.y, vBeam.x) * RAD2DEG;
     }
+    const sgn = (vScreen.z - vBeam.z) >= 0 ? 1 : -1;
+    const signedDenom = sgn * Math.hypot(vScreen.z, vBeam.z);
     return {
-      rotate: -Math.atan2(vNegX.z, vScreen.z) * RAD2DEG,
-      tilt: Math.asin(THREE.MathUtils.clamp(vBeam.z, -0.99, 0.99)) * RAD2DEG,
+      rotate: -Math.atan2(vNegX.z, signedDenom) * RAD2DEG,
+      tilt: Math.atan2(vBeam.z, vScreen.z) * RAD2DEG,
       yaw: this.lastValidBodyYaw,
     };
   }
@@ -1684,6 +1708,9 @@ export class HostPhoneTracker {
     this.xrClutchActive = false;
     this.xrClutchOffsetModel.set(0, 0, 0);
     this.xrHasLastTarget = false;
+    this.xrPitchOffsetDeg = null;
+    this.xrRockOffsetDeg = 0;
+    this.xrLastCalKey = '';
     this.optBaseAngles = { ...this.optAngles };
     this.frozenAngles = { rotate: 0, tilt: 0, rock: 0 };
     this.fx.reset(0, nowSec);
@@ -1714,7 +1741,7 @@ export class HostPhoneTracker {
       if (this.grip === 'body') {
         const raw = this.computeRawBodyAngles(this.imuQuat);
         this.bodyRotOffset = wrapDeg180(raw.rotate - this.frozenAngles.rotate);
-        this.bodyTiltOffset = raw.tilt - this.frozenAngles.tilt;
+        this.bodyTiltOffset = wrapDeg180(raw.tilt - this.frozenAngles.tilt);
         this.bodyBeamRefYaw = wrapDeg180(raw.yaw - this.frozenAngles.rock);
       } else {
         const eTarget = this.grip === 'standing'
@@ -1768,7 +1795,7 @@ export class HostPhoneTracker {
       // If user turns whole body >55 deg horizontally around room, re-anchor yaw baseline cleanly
       if (Math.abs(dYaw) > 55) this.bodyBeamRefYaw = raw.yaw;
       const rot = THREE.MathUtils.clamp(wrapDeg180(raw.rotate - this.bodyRotOffset), -180, 180);
-      const tilt = THREE.MathUtils.clamp(raw.tilt - this.bodyTiltOffset, -45, 45);
+      const tilt = THREE.MathUtils.clamp(wrapDeg180(raw.tilt - this.bodyTiltOffset), -55, 55);
       const rock = THREE.MathUtils.clamp(wrapDeg180(raw.yaw - this.bodyBeamRefYaw), -35, 35);
       return { rotate: rot, tilt, rock };
     }
@@ -1808,9 +1835,10 @@ export class HostPhoneTracker {
       this.imuQuat.copy(rawQuat);
       this.qTare.copy(this.imuQuat);
       this.grip = incomingGrip;
-      this.bodyRotOffset = 0;
-      this.bodyTiltOffset = 0;
-      this.bodyBeamRefYaw = this.computeRawBodyAngles(this.imuQuat).yaw;
+      const raw0 = this.computeRawBodyAngles(this.imuQuat);
+      this.bodyRotOffset = raw0.rotate;
+      this.bodyTiltOffset = raw0.tilt;
+      this.bodyBeamRefYaw = raw0.yaw;
       this.lastTareSeq = pkt.tareSeq;
       if (!this.hasTareSurface) this.captureCurrentSurfaceAsTare();
       this.lastEmitAng = { rotate: this.cb.pose.rotate, tilt: this.cb.pose.tilt, rock: this.cb.pose.rock };
@@ -1821,9 +1849,10 @@ export class HostPhoneTracker {
         this.grip = incomingGrip;
         this.qImuFilter.reset(rawQuat, tSec);
         this.imuQuat.copy(rawQuat);
-        this.bodyRotOffset = 0;
-        this.bodyTiltOffset = 0;
-        this.bodyBeamRefYaw = this.computeRawBodyAngles(this.imuQuat).yaw;
+        const raw0 = this.computeRawBodyAngles(this.imuQuat);
+        this.bodyRotOffset = raw0.rotate;
+        this.bodyTiltOffset = raw0.tilt;
+        this.bodyBeamRefYaw = raw0.yaw;
         this.qTare.copy(this.imuQuat);
       }
     }
@@ -2347,6 +2376,7 @@ export class HostPhoneTracker {
       }
     }
 
+    const releaseClutchNow = !isClutchNow && this.xrClutchActive;
     if (isClutchNow) {
       if (!this.xrClutchActive) {
         this.xrClutchActive = true;
@@ -2354,7 +2384,7 @@ export class HostPhoneTracker {
       }
       return;
     }
-    if (this.xrClutchActive) {
+    if (releaseClutchNow) {
       this.xrClutchActive = false;
       if (this.xrHasLastTarget) {
         this.xrClutchOffsetModel.add(this.xrLastTargetModel.clone().sub(rawTipModel));
@@ -2366,18 +2396,21 @@ export class HostPhoneTracker {
 
     const tipModel = rawTipModel.clone().add(this.xrClutchOffsetModel);
     const qXr = new THREE.Quaternion(xr.q[0], xr.q[1], xr.q[2], xr.q[3]).normalize();
-    const latModel = new THREE.Vector3(1, 0, 0).applyQuaternion(qXr).applyMatrix4(R_to_model).normalize();
-    const beamModel = new THREE.Vector3(0, -1, 0).applyQuaternion(qXr).applyMatrix4(R_to_model).normalize();
+    // Physical probe orientation: -X_phone = Medial (+lat), +X_phone (orange notch) = Lateral (-lat), +Y_phone = handle up
+    const latModel = new THREE.Vector3(-1, 0, 0).applyQuaternion(qXr).applyMatrix4(R_to_model).normalize();
+    const yPhoneModel = new THREE.Vector3(0, 1, 0).applyQuaternion(qXr).applyMatrix4(R_to_model).normalize();
+    const beamRayModel = yPhoneModel.clone().negate();
 
-    let rayDir = beamModel.clone();
-    let hit = this.raycastSkin(tipModel.clone().addScaledVector(rayDir, -0.12), rayDir);
+    // Radial-first contact raycast so tilting an upright phone pivots cleanly at tipModel without skimming down the thigh
+    const core = new THREE.Vector3(-0.008, THREE.MathUtils.clamp(tipModel.y, -0.14, 0.18), -0.010);
+    const radialOut = tipModel.clone().sub(core);
+    if (radialOut.lengthSq() < 1e-6) radialOut.set(0, 0, 1);
+    radialOut.normalize();
+    let rayDir = radialOut.clone().negate();
+    let hit = this.raycastSkin(core.clone().addScaledVector(radialOut, 0.32), rayDir);
     if (!hit) {
-      const core = new THREE.Vector3(-0.008, THREE.MathUtils.clamp(tipModel.y, -0.14, 0.18), -0.010);
-      const radialOut = tipModel.clone().sub(core);
-      if (radialOut.lengthSq() < 1e-6) radialOut.set(0, 0, 1);
-      radialOut.normalize();
-      rayDir = radialOut.clone().negate();
-      hit = this.raycastSkin(core.clone().addScaledVector(radialOut, 0.32), rayDir);
+      rayDir = beamRayModel.clone();
+      hit = this.raycastSkin(tipModel.clone().addScaledVector(rayDir, -0.12), rayDir);
     }
     if (!hit) return;
 
@@ -2408,18 +2441,43 @@ export class HostPhoneTracker {
     if (baseLat.lengthSq() < 1e-4) baseLat.set(1, 0, 0);
     baseLat.normalize();
     if (baseBeam.z > 0.25 && baseLat.x < 0) baseLat.negate();
+    const baseElev = new THREE.Vector3().crossVectors(baseLat, baseBeam).normalize();
 
-    const beamEff = beamModel.clone();
-    if (beamEff.dot(baseBeam) < 0.05) beamEff.copy(baseBeam);
-    const ang = decomposeProbeAngles(baseLat, baseBeam, latModel, beamEff);
+    const latTang = latModel.clone().addScaledVector(baseBeam, -latModel.dot(baseBeam));
+    if (latTang.lengthSq() < 1e-4) latTang.copy(baseLat);
+    else latTang.normalize();
+
+    const rotDeg = Math.atan2(-latTang.dot(baseElev), latTang.dot(baseLat)) * (180 / Math.PI);
+    const fanElev = new THREE.Vector3().crossVectors(latTang, baseBeam).normalize();
+    const pyE = yPhoneModel.dot(fanElev);
+    const pyN = yPhoneModel.dot(outNormal);
+    const rawPitchDeg = Math.hypot(pyE, pyN) >= 0.12
+      ? -Math.atan2(pyE, pyN) * (180 / Math.PI)
+      : (this.xrPitchOffsetDeg ?? 0);
+    const rawRockDeg = Math.asin(THREE.MathUtils.clamp(latModel.dot(baseBeam), -0.99, 0.99)) * (180 / Math.PI);
+
+    const calKey = xr.mode === 'asis_pubis'
+      ? `A:${xr.asis?.map((v) => v.toFixed(3)).join(',')}|${xr.pubis?.map((v) => v.toFixed(3)).join(',')}`
+      : 'B:waist_tag';
+    if (calKey !== this.xrLastCalKey || this.xrPitchOffsetDeg === null) {
+      this.xrLastCalKey = calKey;
+      this.xrPitchOffsetDeg = rawPitchDeg;
+      this.xrRockOffsetDeg = rawRockDeg;
+    } else if (releaseClutchNow) {
+      this.xrPitchOffsetDeg = wrapDeg180(rawPitchDeg - this.frozenAngles.tilt);
+      this.xrRockOffsetDeg = rawRockDeg - this.frozenAngles.rock;
+    }
+
+    const tiltDeg = THREE.MathUtils.clamp(wrapDeg180(rawPitchDeg - this.xrPitchOffsetDeg), -55, 55);
+    const rockDeg = THREE.MathUtils.clamp(rawRockDeg - this.xrRockOffsetDeg, -40, 40);
     const pressRounded = Math.round(this.xrSmoothedPressMm * 10) / 10;
 
     this.cb.pose.setBodySurfacePose(
       hitPt,
       outNormal,
-      ang.rotate,
-      THREE.MathUtils.clamp(ang.tilt, -65, 65),
-      THREE.MathUtils.clamp(ang.rock, -65, 65),
+      rotDeg,
+      tiltDeg,
+      rockDeg,
       pressRounded,
       false
     );
